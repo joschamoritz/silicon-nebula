@@ -6,7 +6,8 @@ extends RefCounted
 
 const DT := 1.0 / 120.0
 
-const SPEED := 7.7           ## Tempo bei voller Neigung, am Boden wie im Sprung. Waagerecht steht die Scheibe
+const SPEED := 7.7           ## Tempo bei voller Neigung, am Boden wie im Sprung
+const GLIDE := 5.1           ## so schnell folgt die Scheibe der Neigung, je Sekunde. Aus vollem Tempo gleitet sie noch 1,5 Felder aus
 const FADE := 4.0            ## so schnell baut sich fremder Schub (Band, Spule, Kolben, Beschleuniger) auf und ab, je Sekunde
 const GRAVITY := 16.0
 const JUMP_UP := 8.8         ## Flugzeit 1,1 s; Richtung und Weite bestimmt allein die Neigung
@@ -78,6 +79,8 @@ var h := 0.0
 var vx := 0.0
 var vy := 0.0
 var vh := 0.0
+var _sx := 0.0               # Anteil der Steuerung an vx und vy
+var _sy := 0.0
 var wx := 0.0                ## Anteil des fremden Schubs an vx und vy
 var wy := 0.0
 var _ox := 0.0               # Tempo im vorigen Schritt, nach allen Stößen
@@ -160,8 +163,11 @@ func step(dt: float, tilt_x: float, tilt_y: float) -> void:
 	wy *= slow
 	_ox = vx
 	_oy = vy
-	vx = tilt_x * SPEED + wx
-	vy = tilt_y * SPEED + wy
+	var follow := 1.0 - exp(-GLIDE * dt)
+	_sx += (tilt_x * SPEED - _sx) * follow
+	_sy += (tilt_y * SPEED - _sy) * follow
+	vx = _sx + wx
+	vy = _sy + wy
 	x += vx * dt
 	y += vy * dt
 	_push_pistons(dt)
@@ -245,6 +251,8 @@ func _place() -> void:
 	vx = 0.0
 	vy = 0.0
 	vh = 0.0
+	_sx = 0.0
+	_sy = 0.0
 	wx = 0.0
 	wy = 0.0
 	charge = check_charge
@@ -439,12 +447,16 @@ func _impact(ux: float, uy: float) -> float:
 	return -(_ox * ux + _oy * uy)
 
 
-## An einer Fläche endet der fremde Schub, der in sie hineindrückt
+## An einer Fläche endet alles Tempo, das in sie hineindrückt
 func _halt(ux: float, uy: float) -> void:
 	var n := wx * ux + wy * uy
 	if n < 0.0:
 		wx -= n * ux
 		wy -= n * uy
+	var m := _sx * ux + _sy * uy
+	if m < 0.0:
+		_sx -= m * ux
+		_sy -= m * uy
 
 
 ## Zwischen Kopf und Wand ist weniger Platz, als die Scheibe breit ist

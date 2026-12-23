@@ -2,7 +2,7 @@ extends Node
 ## Verbindet Eingabe, Regeln, Bild und Menü. Finger, Neigung oder Pfeiltasten/WASD.
 
 const STICK := 55.0            ## Weg des Fingers bis zur vollen Neigung
-const FULL := 20.0             ## Grad: volle Neigung
+const FULL := 17.5             ## Grad: volle Neigung
 const DEAD := 0.8              ## Grad: Ruhezone
 
 ## Vibration bei Ereignissen: Dauer in ms und Stärke
