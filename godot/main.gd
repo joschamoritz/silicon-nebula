@@ -6,7 +6,8 @@ const FULL := 17.5             ## Grad: volle Neigung
 const DEAD := 0.8              ## Grad: Ruhezone
 
 ## Vibration bei Ereignissen: Dauer in ms und Stärke
-const BUZZ := {"deny": [25, 0.6], "shotdown": [80, 1.0], "crush": [80, 1.0], "shove": [25, 0.7], "land": [15, 0.5], "jump": [20, 0.6]}
+const BUZZ := {"deny": [25, 0.6], "shotdown": [80, 1.0], "crush": [80, 1.0], "shove": [25, 0.7], "land": [15, 0.5], "jump": [20, 0.6],
+	"shieldout": [50, 0.8], "seated": [40, 0.7]}
 
 signal buzzed(ms: int, power: float)
 
@@ -24,7 +25,9 @@ var playing := false
 var tilt_on := false
 var edges := Vector2.INF       ## test/menu.gd gibt hier die sicheren Ränder vor
 var bot := Callable()          ## test/shots.gd steuert hierüber, sonst leer; dann startet das Level ohne Menü
+var language := ""             ## test/menu.gd gibt hier die Sprache vor
 var _levels: Array
+var _last := -1                ## Level des vorigen Laufs
 var _owed := 0.0
 var _finger := -1
 var _from := Vector2.ZERO
@@ -39,6 +42,8 @@ var _haptics: Object           ## Vibrationsmotor des iPhones; iPads haben keine
 func _ready() -> void:
 	# Godot 4.8 kennt die Einstellung auf dem iPhone nicht, dort reicht sie app/calm.cpp als Umgebungsvariable herein
 	Kit.calm = DisplayServer.accessibility_should_reduce_animation() == 1 or OS.get_environment("REDUCE_MOTION") == "1"
+	Words.english = (language if language else OS.get_locale_language()) != "de"
+	Slabs.english = Words.english
 	RenderingServer.set_default_clear_color(Color("08090b"))
 	_levels = JSON.parse_string(FileAccess.get_file_as_string("res://data/levels.json"))
 	if OS.has_feature("mobile"):
@@ -93,11 +98,15 @@ func safe_edges() -> Vector2:
 # ---------------------------------------------------------------- vom Menü gerufen
 func level_list() -> Array:
 	var list := []
+	var open := []
 	for i in _levels.size():
 		var l: Dictionary = _levels[i]
 		var stars := progress.stars(l.id)
 		var all := "".join(l.rows)
-		list.append({"n": i + 1, "name": l.name, "rows": l.rows, "cells": all.count("c") + all.count("o"), "stars": stars, "open": i == 0 or stars[0] or list[i - 1].stars[0]})
+		list.append({"n": i + 1, "name": l.name, "rows": l.rows, "cells": ["c", "o", "z", "Z"].reduce(func(n, c): return n + all.count(c), 0), "stars": stars, "open": i == 0 or stars[0] or list[i - 1].stars[0] or progress.is_open(l.id)})
+		if list[i].open:
+			open.append(l.id)
+	progress.keep_open(open)
 	return list
 
 
@@ -130,7 +139,10 @@ func begin() -> void:
 		_parts = _parts.map(ResourceLoader.load_threaded_get)
 	if view:
 		view.queue_free()
-	g = Rules.new(_levels[level].rows)
+	# Wer alle Scheiben verloren hat, beginnt dasselbe Level mit der erreichten Hilfestufe
+	var help := g.help if g and g.state == "over" and _last == level else 0
+	_last = level
+	g = Rules.new(_levels[level].rows, help, _levels[level].get("praise", []))
 	view = LevelView.new()
 	add_child(view)
 	view.setup(g, level, level == _levels.size() - 1, slabs)
@@ -186,7 +198,7 @@ func _process(delta: float) -> void:
 	for e in g.events:
 		view.event(e)
 		var off: bool = e.type == "won" and view.last
-		sound.play({"type": "poweroff"} if off else e)
+		sound.play({"type": "poweroff"} if off else {"type": "heiss"} if e.type == "charge" and e.color == "hot" else e)
 		if BUZZ.has(e.type):
 			_buzz(BUZZ[e.type][0], BUZZ[e.type][1], BUZZ[e.type][0] / 1000.0 + 0.05)
 		if off:                                # Der Computer schaltet ab, die Anzeige geht mit aus
@@ -194,9 +206,12 @@ func _process(delta: float) -> void:
 	g.events.clear()
 	_quiet -= dt
 	if g.state == "play" and g.over > 0 and _quiet <= 0:    # an der Kante: Ticken, mit dem Überhang dichter und kräftiger
-		var k := minf(1, g.over / Rules.TIP)
+		var k := minf(1, g.over / g.tip)
 		_buzz(roundi(6 + 16 * k), 0.35 + 0.65 * k, 0.15 - 0.11 * k)
 	view.draw_frame(dt)
+	for e in view.cues:
+		sound.play(e)
+	view.cues.clear()
 	hud.cells(g.got, g.capsules.size())
 	hud.lives(g.lives)
 	if g.state == "won" or g.state == "over":
@@ -218,7 +233,7 @@ func _load_ahead() -> void:
 				paths.append(Slabs.path(nr, i, tilt_on))
 	slabs.hold("ahead", paths)
 	if not _parts and menu and menu.mode != "start":
-		for dir in ["res://art/parts/", "res://view/shader/"]:
+		for dir in ["res://art/parts/", "res://art/extra/", "res://view/shader/"]:
 			for file in ResourceLoader.list_directory(dir):
 				_parts.append(dir + file)
 		_parts = _parts.filter(func(p): return ResourceLoader.load_threaded_request(p) == OK)

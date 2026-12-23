@@ -11,6 +11,10 @@ const FX := {
 	"belt": [0, 0.4], "magnet": [0, 0.35], "crack": [0, 0.05], "drop": [0, 0.05], "piston": [1, 0.08], "shove": [2, 0.2],
 	"crush": [5, 0.3], "charge": [3, 0.2], "gate": [2, 0.12], "check": [3, 0.3], "shot": [2, 0.12], "fall": [5, 0.3],
 	"deny": [1, 0.2], "shotdown": [5, 0.3], "won": [6, 1.0], "poweroff": [6, 1.0], "over": [6, 1.0],
+	"nudge": [0, 0.15], "seated": [3, 0.1], "unlock": [3, 0.2], "partlost": [2, 0.1], "recall": [2, 0.2],
+	"partback": [1, 0.1], "antritt": [2, 0.4], "turbo": [3, 0.4], "auslauf": [2, 0.4], "luft": [1, 0.2],
+	"funken": [2, 0.15], "schild": [3, 0.2], "schildweg": [4, 0.2], "strom": [4, 0.3], "heiss": [3, 0.2],
+	"melt": [3, 0.2],
 }
 ## Musik kurz zurücknehmen: Zeitpunkt in s, Ziel, Zeitkonstante
 const DIP := {
@@ -157,7 +161,7 @@ func play(e: Dictionary) -> void:
 			pitch = (0.8 + 0.35 * f + randf_range(-0.05, 0.05)) / 1.15
 		"deny":
 			loud = 0.5 + 0.5 * clampf(e.get("force", 0.0) / 10, 0, 1)
-		"shot":
+		"shot", "luft", "funken":
 			loud = 1 - 0.85 * clampf(e.get("far", 0.0), 0, 1)
 		"magnet":
 			file += e.kind

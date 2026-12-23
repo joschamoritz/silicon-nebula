@@ -77,6 +77,23 @@ func put(n: String, x: float, y: float, k := 1.0, tint := Color.WHITE) -> void:
 	c.draw_texture_rect_region(sheet, Rect2(px(Vector2(x, y) - size / 2.0), size * s), Rect2(m[0], m[1], m[2], m[3]), Color(tint, tint.a * veil))
 
 
+## Wie put, aber auf ein Rechteck beschnitten
+func put_cut(n: String, x: float, y: float, k: float, room: Rect2) -> void:
+	var m: Array = parts[n]
+	var size := Vector2(m[2], m[3]) * k / 3.0
+	var from := Vector2(x, y) - size / 2.0
+	var cut := Rect2(from, size).intersection(room)
+	if cut.has_area():
+		c.draw_texture_rect_region(sheet, Rect2(px(cut.position), cut.size * s), Rect2(Vector2(m[0], m[1]) + (cut.position - from) * 3.0 / k, cut.size * 3.0 / k), Color(1, 1, 1, veil))
+
+
+## Gedrehtes Bild, r = halbe Breite
+func turn(tex: Texture2D, p: Vector2, r: float, angle: float) -> void:
+	c.draw_set_transform(px(p), angle)
+	c.draw_texture_rect(tex, Rect2(Vector2.ONE * -r * s, Vector2.ONE * 2 * r * s), false)
+	c.draw_set_transform(Vector2.ZERO)
+
+
 ## Ruhende Scheibe mit leerer Rille, r = halbe Bildbreite. set: "" mit Schatten (Bild 74/54 der Scheibe) oder "spiel-" ohne
 func fan(set: String, p: Vector2, r: float, turn := 0.0, tint := Color.WHITE, rim := true) -> void:
 	if rim:

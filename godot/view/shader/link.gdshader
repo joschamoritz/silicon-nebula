@@ -8,7 +8,7 @@ uniform vec3 tone;
 varying vec2 at_p;
 void vertex() { at_p = vec2(UV.x * len, (.5 - UV.y) * 2.6); }
 // smoothstep mit vertauschten Rändern ist nicht auf jeder Grafikkarte festgelegt
-float ss(float a, float b, float x) { float k = clamp((x - a) / (b - a), 0., 1.); return k * k * (3. - 2. * k); }
+float ss(float a, float b, float x) { float w = clamp((x - a) / (b - a), 0., 1.); return w * w * (3. - 2. * w); }
 void fragment(){ vec2 p = at_p;
       float s = p.x/len, sum = 0., haze = 0.;
       for (int i = 0; i < 6; i++) {

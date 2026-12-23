@@ -1,0 +1,48 @@
+extends SceneTree
+## Prüft den Spielstand: alte Fassung, Abbruch beim Schreiben, beschädigte Dateien.
+## Aufruf: godot --headless --path . --script res://test/progress.gd
+
+const FILE := "user://test-save.json"
+
+var _bad := 0
+
+
+func _init() -> void:
+	_put({"": JSON.stringify({"stars": {"first-trace": [true, true, false], "open-circuit": [true, false, false], "logic-gate": [true, false, false], "jumper": [true, false, false], "crosstalk": [true, false, true]}, "sound": false, "music": true})})
+	var p := Progress.new(FILE)
+	_check(p.stars("crosstalk") == [true, false, true] and not p.get_option("sound"), "alter Spielstand: Sterne und Ton bleiben")
+	_check(p.is_open("data-bus") and not p.is_open("push-pull"), "alter Spielstand: Data Bus bleibt offen, Push-Pull nicht")
+	p.keep_open(["pick-and-place"])
+	p.record("data-bus", true, 3, 9, 1)
+	p = Progress.new(FILE)
+	_check(p.is_open("data-bus") and p.is_open("pick-and-place") and p.stars("data-bus") == [true, false, false], "neuer Spielstand wird gelesen")
+	var whole := FileAccess.get_file_as_string(FILE)
+	_put({"": whole, ".new": whole.left(40)})
+	_check(Progress.new(FILE).is_open("data-bus"), "Abbruch beim Schreiben")
+	_put({".new": whole, ".old": "{}"})
+	_check(Progress.new(FILE).is_open("data-bus"), "Abbruch vor dem Tausch")
+	for bad in ["", whole.left(whole.length() - 9), "\u0000\u0000\u0000", "[1]", "{}"]:
+		_put({"": bad, ".old": whole})
+		p = Progress.new(FILE)
+		_check(p.is_open("data-bus"), "Reserve statt beschädigter Datei (%d Zeichen)" % bad.length())
+		p.set_option("music", false)
+		_check(JSON.parse_string(FileAccess.get_file_as_string(FILE + ".old")) != null, "die Reserve bleibt ganz")
+		_check(not Progress.new(FILE).get_option("music"), "und es wird weiter gespeichert")
+	_put({})
+	_check(Progress.new(FILE).stars("first-trace") == [false, false, false], "ohne Datei von vorn")
+	_put({})
+	print("%d Prüfungen fehlgeschlagen" % _bad if _bad else "Spielstand in Ordnung")
+	quit(_bad)
+
+
+func _put(files: Dictionary) -> void:
+	for end in ["", ".new", ".old"]:
+		DirAccess.remove_absolute(FILE + end)
+		if files.has(end):
+			var f := FileAccess.open(FILE + end, FileAccess.WRITE)
+			f.store_string(files[end])
+
+
+func _check(ok: bool, what: String) -> void:
+	print(("gut     " if ok else "FEHLER  ") + what)
+	_bad += 0 if ok else 1

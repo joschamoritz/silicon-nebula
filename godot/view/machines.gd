@@ -1,10 +1,11 @@
 class_name Machines
 extends RefCounted
 ## Bewegliche und geladene Bauteile: Ladefelder, Schranken, Geschütze, Bänder, Kolben, Spulen, Platten.
+## Tempostrecke, Schieberätsel, Lüfter und Lötpunkte stehen in track.gd, latch.gd, air.gd und solder.gd.
 
-const WALL := "#Tt[]{}MW"
+const WALL := "#TtUV137982[]{}MW"
 const PIT := " xo"
-const TONE := {"green": Color("3dff6a"), "pink": Color("ff3d8b")}
+const TONE := {"green": Color("3dff6a"), "pink": Color("ff3d8b"), "hot": Color("9b78ff")}
 const COIL_TONE := {"green": Color("55b57c"), "pink": Color("c9648f")}
 const SHOT := Color("ff5a36")
 const GREY := Color("6f7679")
@@ -33,6 +34,7 @@ var _tiles: Array[Dictionary] = []
 var _links: Array[Fields] = []
 var _beams: Array[Fields] = []
 var _struts: Array[Array] = []
+var _aims: Array[float] = []   # sichtbarer Winkel der Läufe
 
 
 func _init(view: LevelView, lanes: Array) -> void:
@@ -47,8 +49,10 @@ func _init(view: LevelView, lanes: Array) -> void:
 		var a := -1
 		var z := -1
 		for c in row.length():
-			if row[c] == "g" or row[c] == "p":
+			if Rules.PAD.has(row[c]):
 				pads.append({"x": c - 5.0, "y": float(y), "color": Rules.PAD[row[c]]})
+				if row[c] == "h":
+					_add_iron(pads[-1])
 			if Rules.GATE.has(row[c]):
 				a = c if a < 0 else a
 				z = c if z < 0 or z == c - 1 else z
@@ -57,7 +61,9 @@ func _init(view: LevelView, lanes: Array) -> void:
 	for l in lanes:
 		for t in _g.turrets:
 			if t.x == l.gun[0] - 5.0 and t.y == l.gun[1]:
-				_wires.append({"x0": l.x0 - 5.0, "x1": l.x1 - 5.0, "y": l.y, "gun": t})
+				_wires.append(_lane(l, t))
+	for t in _g.turrets:
+		_aims.append(atan2(-t.dy, t.dir))
 
 
 func event(e: Dictionary) -> void:
@@ -134,8 +140,33 @@ func _add_gate(y: int, x0: float, x1: float, color: String) -> void:
 func _draw_pads() -> void:
 	for k in pads:
 		if _near(k.y):
+			if k.color == "hot":
+				_draw_hot(k)
+				continue
 			_v.layers.pad.put(k.x, k.y, 1.0, 1.0)
 			_v.layers["two" if k.color == "pink" else "one"].put(k.x, k.y, 1.0, 1.0, 0.0, TONE[k.color], _v.GLOW)
+
+
+## Lötkolben auf dem ersten freien Nachbarfeld: rechts, links, darunter, darüber
+func _add_iron(k: Dictionary) -> void:
+	var to := Vector2i(0, 1)
+	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		if _at(int(k.x) + 5 + d.x, int(k.y) + d.y) == ".":
+			to = d
+			break
+	k.iron = Vector2(k.x + to.x / 2.0, k.y + to.y / 2.0)
+	k.far = to.x > 0 or to.y < 0
+	k.lean = atan2(-to.y, to.x)
+
+
+func _draw_hot(k: Dictionary) -> void:
+	_v.layers.pad_hot.put(k.x, k.y, 1.0, 1.0)
+	_v.layers["iron_far" if k.far else "iron"].put(k.iron.x, k.iron.y, 1.0, 2.0, k.lean + PI / 2.0)
+	_v.layers.three.put(k.x, k.y, 1.0, 1.0, k.lean - PI / 2.0, TONE.hot, _v.GLOW * 1.1)
+	var tip := 0.62 + (0.0 if Kit.calm else 0.05 * sin(_v.t * 3.0))
+	_v.layers.iron_tip.put(k.x, k.y, tip, tip, 0.0, TONE.hot, 1.1)
+	for j in [1, 2]:
+		_v.layers.leap.put(k.x, k.y, 0.873, 0.873, k.lean - PI / 2.0 - j * TAU / 3.0, _v.ARC, _v.leap(j, k.x + k.y * 0.37))
 
 
 func _draw_gates(dt: float) -> void:
@@ -152,29 +183,47 @@ func _draw_gates(dt: float) -> void:
 
 # ---- Geschütze: laden sichtbar auf, kurz vor dem Schuss knistert es, die Bahn glimmt mit ----
 
+## Schussbahn in Feldern: Mitte, Länge und Winkel
+func _lane(l: Dictionary, gun: Dictionary) -> Dictionary:
+	if l.has("dir"):
+		return {"x": (l.x0 + l.x1) / 2.0, "y": (l.y0 + l.y1) / 2.0, "len": Vector2(l.x1 - l.x0, l.y1 - l.y0).length(), "turn": atan2(-l.dy, l.dir), "gun": gun, "dir": l.dir, "dy": l.dy}
+	if l.get("up"):
+		return {"x": l.x, "y": (l.y0 + l.y1) / 2.0, "len": l.y1 - l.y0, "turn": PI / 2.0, "gun": gun}
+	return {"x": (l.x0 + l.x1) / 2.0 - 5.0, "y": l.y, "len": l.x1 - l.x0, "turn": 0.0, "gun": gun}
+
+
 func _draw_turrets(dt: float, finished: bool) -> void:
 	var tick := int(_v.t * 18.0)
 	for l in _wires:
-		if _near(l.y):
-			_v.layers.lane.put((l.x0 + l.x1) / 2.0, l.y, l.x1 - l.x0, 0.46, 0.0, SHOT, 0.05 + 0.5 * pow(_load(l.gun), 2.0))
+		if _near(l.y, 1.5 + l.len / 2.0):
+			var used: bool = not l.has("dir") or (l.gun.dir == l.dir and l.gun.dy == l.dy)
+			_v.layers.lane.put(l.x, l.y, l.len, 0.46, l.turn, SHOT, 0.05 + (0.5 * pow(_load(l.gun), 2.0) if used else 0.0))
 	for i in _g.turrets.size():
 		var k := _g.turrets[i]
 		if not _near(k.y):
 			continue
 		var warm := _load(k)
-		var shot := clampf((k.wait - Rules.BULLET_EVERY + 0.16) / 0.16, 0.0, 1.0)
-		var tip: float = k.x + k.dir * 1.13
+		var shot := clampf((k.wait - k.every + 0.16) / 0.16, 0.0, 1.0)
+		# Drehende Geschütze schwenken sichtbar in die nächste Richtung
+		var to := atan2(-k.dy, k.dir)
+		_aims[i] = to if k.spin == 0 or Kit.calm else rotate_toward(_aims[i], to, dt * 5.0)
+		var side := _aims[i]
+		var at := Vector2(k.x, k.y)
+		var way := Vector2(cos(side), -sin(side))
+		var tip := at + way * 1.13
+		var fork := at + way * (0.76 - shot * 0.05)
+		var can := at + way * 0.12
 		var spark := maxf(clampf((warm - 0.45) / 0.55, 0.0, 1.0), shot)
-		_v.layers.prongs.put(k.x + k.dir * (0.76 - shot * 0.05), k.y, 0.92, 0.80, 0.0 if k.dir > 0.0 else PI)
-		_v.layers.can.put(k.x + k.dir * 0.12, k.y, 0.92, 0.92)
+		_v.layers.prongs.put(fork.x, fork.y, 0.92, 0.80, side)
+		_v.layers.can.put(can.x, can.y, 0.92, 0.92)
 		var eye := 0.34 + warm * 0.62 + shot * 0.4
-		_v.layers.eye.put(tip, k.y, eye, eye, 0.0, SHOT, 0.28 + warm * 0.9 + shot)
+		_v.layers.eye.put(tip.x, tip.y, eye, eye, 0.0, SHOT, 0.28 + warm * 0.9 + shot)
 		if spark > 0.0:
-			_v.layers.arc.put(tip, k.y, 0.28, 0.42, PI if (tick + i) % 2 else 0.0, Color.WHITE, spark * (0.8 if Kit.calm else 0.55 + 0.45 * _hash(tick, i)))
+			_v.layers.arc.put(tip.x, tip.y, 0.28, 0.42, side + (PI if (tick + i) % 2 else 0.0), Color.WHITE, spark * (0.8 if Kit.calm else 0.55 + 0.45 * _hash(tick, i)))
 	# Störimpuls: die Zacken wechseln. Wer an einem Chip endet, verpufft dort
 	for s in _flying:
-		if not _has(s) and WALL.contains(_at(int(Rules._round(s.x + s.dir * 0.3)) + 5, int(s.y))):
-			_hits.append({"x": s.x - s.dir * 0.05, "y": s.y, "t": 0.0})
+		if not _has(s) and (_blocked(s, 0.3, 0.3) or (s.dir != 0.0 and s.dy != 0.0 and (_blocked(s, 0.3, 0.0) or _blocked(s, 0.0, 0.3)))):
+			_hits.append({"x": s.x - s.dir * 0.05, "y": s.y - s.dy * 0.05, "t": 0.0})
 	_flying = _g.bullets.duplicate()
 	for h in _hits:
 		h.t += dt
@@ -183,10 +232,15 @@ func _draw_turrets(dt: float, finished: bool) -> void:
 		var s := _g.bullets[i]
 		if finished or not _near(s.y):
 			continue
-		var long := 1.5 * clampf((s.x * s.dir + 4.5) / 1.2, 0.3, 1.0)
-		_v.layers["surge%d" % ((tick + i) % 3)].put(s.x - s.dir * long * 0.38, s.y, long, 0.54, PI if s.dir < 0.0 else 0.0, Color.WHITE, 1.25)
+		var long := 1.5 * clampf((Vector2(s.x - s.x0, s.y - s.y0).length() - 0.5) / 1.2, 0.3, 1.0)
+		var lag := long * (0.27 if s.dir != 0.0 and s.dy != 0.0 else 0.38)
+		_v.layers["surge%d" % ((tick + i) % 3)].put(s.x - s.dir * lag, s.y - s.dy * lag, long, 0.54, atan2(-s.dy, s.dir), Color.WHITE, 1.25)
 	for h in _hits:
 		_v.layers.burst.put(h.x, h.y, 0.45 + h.t * 2.2, 0.45 + h.t * 2.2, h.y * 2.1, Color.WHITE, 1.0 - h.t / 0.2)
+
+
+func _blocked(s: Dictionary, ahead: float, up: float) -> bool:
+	return WALL.contains(_at(int(Rules._round(s.x + s.dir * ahead)) + 5, int(Rules._round(s.y + s.dy * up))))
 
 
 func _has(shot: Dictionary) -> bool:
@@ -334,7 +388,7 @@ func _draw_sheet(dt: float) -> void:
 		var part := 0.0
 		if p.state == "loose":
 			kind = 3
-			part = p.t / Rules.PLATE_HOLD
+			part = p.t / _g.hold
 		elif p.state == "gone":
 			if p.t < 0.34:
 				kind = 4
@@ -354,23 +408,11 @@ func _draw_sheet(dt: float) -> void:
 		_state_map.update(_state)
 
 
-# ---- Spulen: Reichweite als Strichlinie, mit Ladung Feldlinien zwischen Spule und Scheibe ----
+# ---- Spulen: Die Reichweite bleibt unsichtbar, mit Ladung zeigen Feldlinien zwischen Spule und Scheibe den Zug ----
 
 func _build_coils() -> void:
 	for m in _g.magnets:
-		var line: Array[Vector3] = []
-		for q in 72:
-			var a := (q + 0.5) / 72.0 * TAU
-			var at := Vector2(m.x + cos(a) * Rules.M_REACH, m.y + sin(a) * Rules.M_REACH)
-			if absf(at.x) > 5.4 or WALL.contains(_at(int(Rules._round(at.x)) + 5, int(Rules._round(at.y)))):
-				continue
-			var inside := false
-			for o in _g.magnets:
-				if not is_same(o, m) and o.color == m.color and at.distance_to(Vector2(o.x, o.y)) < Rules.M_REACH - 0.01:
-					inside = true
-			if not inside:
-				line.append(Vector3(cos(a), sin(a), -a - PI / 2.0))
-		coils.append({"x": m.x, "y": m.y, "color": m.color, "tone": COIL_TONE[m.color], "line": line, "hit": 0.0, "on": 0.0, "link": 0.0, "push": 0.0})
+		coils.append({"x": m.x, "y": m.y, "color": m.color, "tone": COIL_TONE[m.color], "hit": 0.0, "on": 0.0, "link": 0.0, "push": 0.0})
 		_add_struts(m)
 	for i in LINKS if coils else 0:
 		var f := Fields.make(_v, "link", 45)
@@ -414,10 +456,6 @@ func _draw_coils(dt: float, pos: Vector2) -> void:
 		_v.layers["choke2" if k.color == "pink" else "choke1"].put(k.x, k.y, 1.06, 1.06)
 		var glow: float = 1.9 + k.hit * 0.5
 		_v.layers.coil_glow.put(k.x, k.y, glow, glow, 0.0, k.tone, 0.05 + _v.charged * 0.04 + k.on * 0.24 + k.hit * 0.25)
-		for a in k.line:
-			for q in 2 if k.color == "pink" else 1:
-				var r := Rules.M_REACH - q * 0.12
-				_v.layers.dash.put(k.x + a.x * r, k.y + a.y * r, 0.17, 0.04, a.z, k.tone, 0.26 + _v.charged * 0.16 + k.on * 0.5)
 		k.link = lerpf(k.link, 1.0 if live else 0.0, 1.0 - exp(-7.0 * dt))
 		if live:
 			k.push = 1.0 if k.color == _g.charge else 0.0

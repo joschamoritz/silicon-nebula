@@ -12,7 +12,7 @@ varying vec2 vP;
 uniform vec2 origin;
 void vertex() { vP = vec2(origin.x + VERTEX.x, -(origin.y + VERTEX.y)); }
 // smoothstep mit vertauschten Rändern ist nicht auf jeder Grafikkarte festgelegt
-float ss(float a, float b, float x) { float k = clamp((x - a) / (b - a), 0., 1.); return k * k * (3. - 2. * k); }
+float ss(float a, float b, float x) { float w = clamp((x - a) / (b - a), 0., 1.); return w * w * (3. - 2. * w); }
 vec4 relief(vec2 uv) {
   float rim = .5 / float(textureSize(normals, 0).x), u = clamp(uv.x * .5, rim, .5 - rim);
   vec4 a = texture(normals, vec2(u, uv.y));

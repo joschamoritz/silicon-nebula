@@ -6,7 +6,10 @@ extends RefCounted
 const DR := 56.0
 const ML := 7.0                ## Rand, an dem die Anschlüsse zu den Nachbarseiten laufen
 const STAR := ["Ziel erreicht", "alle Zellen", "ohne Verlust"]
-const WALLS := "#Tt[]{}MW "
+const WALLS := "#TtUV[]{}MWXFfRQ137982 "
+const GAP := 4                 ## Felder zwischen zwei Bahnen des Levelbilds
+const ZONES := [["Kartenrand", 1, 3], ["Signalwege", 4, 6], ["Speicher", 7, 8], ["Kühlung und Strom", 9, 12], ["Kern", 13, 15]]
+const ZONE_TONE := [294, 330, 370, 440, 494]
 
 var k: Kit
 var vw := 375.0
@@ -16,6 +19,8 @@ var DY := 690.0                ## Mitte des Lüfters
 var levels: Array              ## n, name, rows, cells, stars, open
 var sel := 1
 var level := 1
+var was := 0                   ## Level, bei dem der Strom zuletzt lag, 0: Seite noch nicht gesehen
+var seen := 0                  ## nächstes Level beim letzten Blick auf die Seite
 var result := {}
 var sound := true
 var music := true
@@ -26,11 +31,26 @@ var ball := {}                 ## Libelle: Mitte und Größe, wenn die Nullpunkt
 var _halo := Kit.radial([[0.0, "ff961457"], [0.1, "ff961457"], [1.0, "ff8c0a00"]])
 var _shade := Kit.radial([[0.0, "000000ff"], [0.72, "000000cc"], [1.0, "00000000"]])
 var _steel := GradientTexture2D.new()
+var _key := GradientTexture2D.new()
+var _sweep := GradientTexture2D.new()
+var _shine := Kit.radial([[0.0, "ffa01e80"], [0.13, "ffa01e80"], [1.0, "ff8c0a00"]])
+var _warmth := Kit.radial([[0.0, "ffb02e66"], [1.0, "ffb02e00"]])
+var _spark := Kit.radial([[0.0, "fff8e6ff"], [0.184, "ffcf6bff"], [0.354, "ffb02e55"], [0.5, "ffb02e00"], [1.0, "ffb02e00"]], 64)
+var _air := {}
 
 
 func _init() -> void:
 	_steel.gradient = Kit._ramp([[0.0, "d9dddd"], [0.45, "7d8386"], [1.0, "34383a"]])
 	_steel.fill_to = Vector2(1, 1)
+	_key.gradient = Kit._ramp([[0.0, "fff3cf"], [0.45, "ffcf6b"], [1.0, "ff9f1a"]])
+	_key.fill = GradientTexture2D.FILL_RADIAL
+	_key.fill_from = Vector2(0.38, 0.34)
+	_key.fill_to = Vector2(1.13, 0.34)
+	_sweep.gradient = Kit._ramp([[0.0, "ffffff00"], [0.5, "fffbe6cc"], [1.0, "ffffff00"]])
+	_sweep.width = 128
+	_sweep.height = 1
+	for n in ["gehaeuse", "rad", "nabe"]:
+		_air[n] = load("res://art/extra/luft-%s.png" % n)
 
 
 func small() -> bool:
@@ -79,7 +99,7 @@ func btn(id: String, x: float, y: float, w: float, h: float, lots := [], texts :
 ## Beschriftung einer Taste, al: 0 links, 0.5 Mitte, 1 rechts
 func tx(t: String, sub: String, x: float, y: float, w: float, al := 0.0, lab := false) -> Dictionary:
 	var size := (13.5 if small() else 14.0) if lab else (16.0 if small() else 18.0)
-	return {"t": t, "sub": sub, "x": x + w * al, "y": y, "al": al, "size": size, "gap": -0.01 if lab else -0.02}
+	return {"t": Words.t(t), "sub": Words.t(sub), "x": x + w * al, "y": y, "al": al, "size": size, "gap": -0.01 if lab else -0.02}
 
 
 func pin(id: String, p: Vector2, size := 0.62) -> Dictionary:
@@ -138,53 +158,72 @@ func settings_button() -> Dictionary:
 	return btn("set", vw - 172, top0() - 9, 152, 48, [["lot", 128, 24, 0.56]], [tx("Einstellungen", "", 0, 14, 108, 1.0, true)])
 
 
-## Goldene Linie des echten Levelplans, liegend: Start links, Ziel rechts
+## Goldene Linie des echten Levelplans, liegend: Start links oben. Lange Level laufen in mehreren Bahnen hin und zurück
 func plan(n: int, x: float, y: float, w: float, h: float) -> void:
 	var r: Array = levels[n - 1].rows
 	var long := r.size()
-	var u := minf(w / long, h / 11)
-	var o := V(x + (w - u * long) / 2, y + (h - u * 11) / 2)
-	var f := func(a: int, b: int) -> bool:
-		return a >= 0 and b >= 0 and b < long and a < r[b].length() and not WALLS.contains(r[b][a])
-	var to := func(a: float, b: float) -> Vector2:
-		return o + V(long - b, a) * u
-	var thick := maxf(0.9, u * 0.26)
+	var lanes := 1
+	var u := 0.0
+	for i in range(1, 7):
+		var v := minf(minf(w / ceilf(long / float(i)), h / (i * 11 + (i - 1) * GAP)), 4.6)
+		if v > u * 1.12:
+			u = v
+			lanes = i
+	var m := ceili(long / float(lanes))
+	var o := V(x + (w - u * m) / 2, y + (h - u * (lanes * 11 + (lanes - 1) * GAP)) / 2)
+	var thick := maxf(0.75, u * 0.26)
 	var edges := []
-	for a in 11:                                  # waagerechte Flächen und Kanten, zu langen Stücken zusammengefasst
-		var from := -1
-		for b in long + 1:
-			var free: bool = f.call(a, b)
-			if free and from < 0:
-				from = b
-			elif not free and from >= 0:
-				k.area([to.call(a, from), to.call(a + 1, from), to.call(a + 1, b), to.call(a, b)], Color(Kit.GOLD, 0.13), false)
-				from = -1
-	for a in 12:
-		var from := -1
-		for b in long + 1:
-			var wall: bool = f.call(a, b) != f.call(a - 1, b)
-			if wall and from < 0:
-				from = b
-			elif not wall and from >= 0:
-				edges.append([to.call(a, from) + V(thick / 2, 0), to.call(a, b) - V(thick / 2, 0)])
-				from = -1
-	for b in long + 1:
-		var from := -1
-		for a in 12:
-			var wall: bool = f.call(a, b) != f.call(a, b - 1)
-			if wall and from < 0:
-				from = a
-			elif not wall and from >= 0:
-				edges.append([to.call(from, b) - V(0, thick / 2), to.call(a, b) + V(0, thick / 2)])
-				from = -1
+	for s in lanes:
+		# a: Spalte, t: Reihe ab dem Anfang der Bahn
+		var f := func(a: int, t: int) -> bool:
+			var b := long - 1 - s * m - t
+			return a >= 0 and b >= 0 and b < long and a < r[b].length() and not WALLS.contains(r[b][a])
+		var to := func(a: float, t: float) -> Vector2:
+			return o + V(m - t if s % 2 else t, s * (11 + GAP) + (11 - a if s % 2 else a)) * u
+		for a in 12:                                  # Flächen und Kanten, zu langen Stücken zusammengefasst
+			var floor_ := -1
+			var wall := -1
+			for t in m + 1:
+				var free: bool = a < 11 and t < m and f.call(a, t)
+				if free and floor_ < 0:
+					floor_ = t
+				elif not free and floor_ >= 0:
+					k.area([to.call(a, floor_), to.call(a + 1, floor_), to.call(a + 1, t), to.call(a, t)], Color(Kit.GOLD, 0.13), false)
+					floor_ = -1
+				var edge: bool = t < m and f.call(a, t) != f.call(a - 1, t)
+				if edge and wall < 0:
+					wall = t
+				elif not edge and wall >= 0:
+					edges.append([to.call(a, wall), to.call(a, t)])
+					wall = -1
+		for t in m + 1:
+			var wall := -1
+			for a in 12:
+				var edge: bool = a < 11 and f.call(a, t) != f.call(a, t - 1) and not (t == 0 and not f.call(a, 0)) and not (t == m and f.call(a, m))
+				if edge and wall < 0:
+					wall = a
+				elif not edge and wall >= 0:
+					edges.append([to.call(wall, t), to.call(a, t)])
+					wall = -1
 	for e in edges:
-		k.line(e.map(func(q): return q + V(0.6, 0.8)), Color(0, 0, 0, 0.7), 1.6)
+		var d: Vector2 = (e[1] - e[0]).normalized() * thick / 2
+		k.line([e[0] - d + V(0.6, 0.8), e[1] + d + V(0.6, 0.8)], Color(0, 0, 0, 0.7), 1.4)
 	for e in edges:
-		k.line(e, Kit.GOLD, thick)
+		var d: Vector2 = (e[1] - e[0]).normalized() * thick / 2
+		k.line([e[0] - d, e[1] + d], Kit.GOLD, thick)
+	for s in lanes - 1:                               # Kehren: kurze Klammer von Bahn zu Bahn
+		var d := -1 if s % 2 else 1
+		var e := o.x + (0.0 if s % 2 else m * u)
+		var y1 := o.y + (s * (11 + GAP) + 5.5) * u
+		var y2 := y1 + (11 + GAP) * u
+		k.line([V(e + d * 2, y1), V(e + d * 5, y1), V(e + d * 7, y1 + 2), V(e + d * 7, y2 - 2), V(e + d * 5, y2), V(e + d * 2, y2)], Kit.GOLD, 1.2)
 	for b in long:
 		for a in 11:
-			if "co".contains(r[b][a]):
-				k.dot(to.call(a + 0.5, b + 0.5), maxf(1, u * 0.36), Color("ffcf6b"))
+			if "cozZ".contains(r[b][a]):
+				var t := long - 1 - b
+				var s := t / m
+				var q := V(m - t % m - 0.5 if s % 2 else t % m + 0.5, s * (11 + GAP) + (10.5 - a if s % 2 else a + 0.5))
+				k.dot(o + q * u, maxf(0.95, u * 0.36), Color("ffcf6b"))
 
 
 func goals(have: Array, y: float, size: float, x0: float, x1: float) -> Array:
@@ -200,7 +239,7 @@ func draw_goals(g: Array) -> void:
 
 func goal_texts(g: Array) -> void:
 	for q in g:
-		k.row(q.t, q.x, q.y + 24 * q.k + 3, 14.4, 12, 600 if q.on else 400, Kit.PRINT if q.on else Kit.MATT, 0.5)
+		k.row(Words.t(q.t), q.x, q.y + 24 * q.k + 3, 14.4, 12, 600 if q.on else 400, Kit.PRINT if q.on else Kit.MATT, 0.5)
 
 
 ## Der Prozessor zeigt Nummer, Name, Sterne und Plan eines Levels
@@ -331,66 +370,222 @@ func _zero() -> Dictionary:
 		"items": [btn("zero", x - 32, py - 28, minf(vw / 2 + 20, 214), 56, [], [tx("Wie du es", "", 66, 11, 130, 0, true), tx("jetzt hältst", "", 66, 11 + (16.2 if small() else 16.8), 130, 0, true)])]}
 
 
-# ---------------------------------------------------------------- Level: der Prozessor zeigt den Plan, die Goldflächen wählen
+# ---------------------------------------------------------------- Level: fünf Kapitel an einer Hauptleitung vom Lüfter zum Prozessor
+func chapter(n: int) -> int:
+	return ZONES.find_custom(func(z): return n >= z[1] and n <= z[2])
+
+
+## Das erste offene, noch nicht geschaffte Level, sonst 0
+func up_next() -> int:
+	for l in levels:
+		if l.open and not l.stars[0]:
+			return l.n
+	return 0
+
+
+## Das Level, das seit dem letzten Blick auf diese Seite neu offen ist, sonst 0
+func fresh() -> int:
+	var n := up_next()
+	return n if seen > 0 and n > seen else 0
+
+
+## Schriftgröße, bei der t in die Breite passt
+func fit(t: String, room: float, most: float, least: float) -> float:
+	return clampf(most * room / (k.wide(t, most, 700) * 0.97), least, most)
+
+
+## Levelschild: Name und Sterne in einer Zeile, darunter das Levelbild, wenn es lesbar bleibt
+func _shield(cy: float, cw: float, ch: float) -> Callable:
+	var l: Dictionary = levels[sel - 1]
+	var pic := ch >= 92
+	var ns := minf(46, ch * 0.36) if pic else minf(34, ch * 0.42)
+	var x := 38.0
+	var nw := ns * (1.32 if l.n > 9 else 0.72) + 10
+	var fs := fit(l.name, cw - 44 - nw - 92, 22, 14)
+	var ty := cy + (15 if ch < 110 else 20) if pic else cy + ch / 2 - ns * 0.4
+	var py := ty + ns * 0.78 + 12
+	return func():
+		draw_goals(range(3).map(func(i): return {"x": 16 + cw - 35 - (2 - i) * 28, "y": ty + ns * 0.4, "k": 0.52, "on": l.stars[i]}))
+		if pic:
+			plan(sel, x, py, cw - 44, cy + ch - 16 - py)
+		k.row(str(l.n), x, ty, ns * 0.8, ns, 700, Kit.PRINT, 0, -0.06)
+		k.row(l.name, x + nw, ty + ns * 0.74 - fs * 0.98, fs * 1.1, fs, 700, Kit.PRINT, 0, -0.035)
+
+
+## Das Bauteil einer Zone in Ruhe. x, w: Fläche links der Leitung, y0, h: Höhe über dem Namen
+func _part_of(i: int, x: float, w: float, y0: float, h: float) -> void:
+	var my := y0 + h / 2
+	match i:
+		0:
+			for j in floori(w / 11):
+				if j != 4:
+					k.put_cut("kontakt", x + 5 + j * 11, my + 4, maxf(0.9, h / 27), Rect2(x - 2, y0 - 2, w + 4, h + 3))
+		1:
+			var c := x + w * 0.62
+			var n := 3 if h < 30 else 4
+			k.bundle(_feed(x, w, my, h), n, {"pitch": 4.6, "r": 7.0, "vs": 1, "stag": 5.0})
+			k.bundle([V(c + 12, my + h * 0.1), V(x + w, my + h * 0.1)], n, {"pitch": 4.6, "ve": 1, "stag": 5.0})
+			k.put("so8", c, my, h / 46)
+		2:
+			var c := (w - 12) / 3
+			for j in 3:
+				var x3 := x + j * (c + 6)
+				k.nine("chip", x3, y0, c, h, 0.36)
+				for q in 5:
+					var a := V(x3 + c / 2 - 14 + q * 6, y0 + h)
+					k.area([a, a + V(2.4, 0), a + V(2.4, 2.5), a + V(0, 2.5)], Color("8e9396"), false)
+		3:
+			var s := h + 6
+			k.nine("kuehler", x + s + 4, y0, maxf(20, w - s - 4), h, 0.36)
+			k.glow(_air.gehaeuse, V(x + s / 2, my), s * 0.66)
+		4:
+			var c := h + 4
+			k.nine("kern", x, y0 - 1, c * 1.5, h + 2, 0.34)
+			k.grid("c1", x + c * 1.5 + 14, my - h * 0.22, maxi(1, floori((w - c * 1.5 - 14) / 16)), 2, 16, h * 0.46, 0.72)
+
+
+func _feed(x: float, w: float, my: float, h: float) -> Array:
+	var c := x + w * 0.62
+	return [V(x, my - h * 0.24), V(c - 34, my - h * 0.24), V(c - 34, my + h * 0.1), V(c - 12, my + h * 0.1)]
+
+
+## Mit der Wahl wacht das Bauteil der Zone auf. t: Sekunden seit Beginn, bei einer schon wachen Zone groß
+func _wake(i: int, x: float, w: float, y0: float, h: float, t: float, spin: float) -> void:
+	var my := y0 + h / 2
+	var led := func(px: float, py: float, late: float) -> void:
+		var a := clampf((t - late) / 0.12, 0, 1)
+		if a > 0:
+			k.glow(_halo, V(px + 2, py + 2), 9, Color(1, 1, 1, a))
+			k.dot(V(px + 2, py + 2), 2, Color("ffe2a0", a))
+	var warm := func(gx: float, gy: float, gw: float, gh: float) -> void:
+		var e := Kit.ease_css(clampf(t / 0.5, 0, 1), 0.2, 0.7, 0.3, 1)
+		var z := lerpf(0.45, 1, e) / 2
+		k.glow(_warmth, V(gx + gw / 2, gy + gh / 2), gw * z, Color(1, 1, 1, e), gh * z)
+	match i:
+		0:
+			warm.call(x - 6, y0, w + 12, h + 6)
+			if t > 0 and t < 0.55:                    # eine Lichtkante streicht einmal darüber
+				var at := x - 1 + lerpf(-34, 130, Kit.ease_css(t / 0.55, 0.4, 0, 0.4, 1))
+				var cut := Rect2(at, y0 - 1, 34, h + 3).intersection(Rect2(x - 1, y0 - 1, w - 2, h + 3))
+				if cut.size.x > 0:
+					k.c.draw_texture_rect_region(_sweep, Rect2(k.px(cut.position), cut.size * k.s), Rect2((cut.position.x - at) / 34 * 128, 0, cut.size.x / 34 * 128, 1))
+		1:
+			var c := x + w * 0.62
+			if t > 0 and t < 0.42:
+				var q := _feed(x, w, my, h)
+				var u := Kit.ease_css(t / 0.42, 0.4, 0, 0.6, 1)
+				k.glow(_spark, Kit.span(q, 0, maxf(0.5, Kit.length(q) * u))[-1], 8.5, Color(1, 1, 1, minf(1, (1 - t / 0.42) / 0.05)))
+			led.call(c - 2, my - 2, 0.42)
+		2:
+			var c := (w - 12) / 3
+			for j in 3:
+				led.call(x + j * (c + 6) + c - 9, y0 + 5, j * 0.09)
+		3:
+			var s := (h + 6) * 0.66
+			k.turn(_air.rad, V(x + (h + 6) / 2, my), s * 84 / 132, spin)
+			k.glow(_air.nabe, V(x + (h + 6) / 2, my), s * 40 / 132)
+		4:
+			warm.call(x - 10, y0 - 10, (h + 4) * 1.5 + 20, h + 20)
+
+
+## Der Lüfter der vierten Zone läuft in 1,15 s an, danach eine Umdrehung in 4,5 s
+static func air_turn(t: float) -> float:
+	if t <= 0:
+		return 0.0
+	return deg_to_rad(46 * Kit.ease_css(t / 1.15, 0.33, 0, 0.67, 0.33) if t < 1.15 else 46 + (t - 1.15) * 80)
+
+
 func _levels() -> Dictionary:
-	var cb := low()
 	var sm := small()
-	var ct := top0() + (36 if sm else 46)
-	var dr := 54.0 if sm else 62.0
-	var r2 := cb - dr / 2 - (6 if sm else 14)
-	var r1 := r2 - dr
-	var room := r1 - dr / 2 - (6 if sm else 34) - ct
-	var ch := minf(268, room)
+	var cb := low() - 4
+	var ct := top0() + (42 if sm else 52)
+	var av := cb - ct
+	var bh := maxf(46, minf(88 if vh > 1000 else 72, (av - maxf(88, minf(190, av * 0.34)) - 12) / 5))
+	var ch := minf(300 if vh > 1000 else 210, av - 5 * bh - 12)
 	var cw := vw - 32
-	var cy := ct + maxf(0, (room - ch) / 2)
-	var b := cy + ch
-	var half := (vw - 84) / 8
-	var cx := func(c: int) -> float: return vw / 2 + (c - 2) * (vw - 84) / 4
-	var face := chip(sel, 16, cy, cw, ch)
-	var wires := []
-	var items := [settings_button(), btn("start", 16, cy, cw, ch)]
-	var lane := cb - 1
-	for i in levels.size():
-		var l: Dictionary = levels[i]
-		var c := i % 5
-		var x: float = cx.call(c)
-		var y := r1 if i < 5 else r2
-		items.append(btn("L%d" % l.n, x - 26, y - 26, 52, 52, [["padring", 26, 26, 0.88 if sm else 0.96]] if l.open else [], [], {"num": l.n, "lock": not l.open, "on": l.n == sel}))
-		if not l.open:
-			continue
-		var d := half * (1 if c < 2 else -1 if c > 2 else 1)
-		if i < 5:
-			wires.append({"id": "L%d" % l.n, "p": [V(vw / 2, DY - DR + 4), V(vw / 2, lane), V(x + d, lane), V(x + d, r1 + dr / 2), V(x, r1 + dr / 2), V(x, r1)]})
-			wires.append({"id": "L%d" % l.n, "quiet": true, "p": [V(x, r1), V(x, b - 6)]})
+	var cy := ct + maxf(0, (av - 5 * bh - 12 - ch) / 2)
+	var cell := minf(66, (vw - (138 if vw < 350 else 148)) / 4)
+	var pk := minf(0.96, minf(cell / 60, bh / 58))
+	var x0 := vw - 12 - 4 * cell
+	var bx := x0 - 3                                # Hauptleitung
+	var kx := 16.0 if vw < 350 else 20.0
+	var kw := bx - kx - 9                           # Fläche links für das Bauteil der Zone
+	var lh := 14 if bh < 54 else 17
+	var by := func(i: int) -> float: return cb - bh * (i + 0.5)
+	var y0 := func(i: int) -> float: return by.call(i) - bh / 2 + 5
+	var h := bh - lh - 13
+	var pos := levels.map(func(l): return V(x0 + cell * (l.n - ZONES[chapter(l.n)][1] + 0.5), by.call(chapter(l.n))))
+	# Start am Rand des Lüfters, unter 45 Grad zur Hauptleitung, dann gerade nach oben
+	var u := vw / 2 - DR * 0.72
+	var root := [V(u, DY - DR * 0.7), V(bx, DY - DR * 0.7 - (u - bx))] if bx < u else [V(bx, DY - sqrt(maxf(0, DR * DR - pow(vw / 2 - bx, 2))) + 3)]
+	var way := func(n: int) -> Array: return Kit.bend(root + [V(bx, by.call(chapter(n))), pos[n - 1]], 7)
+	var face := _shield(cy, cw, ch)
+	var mine := chapter(sel)
+	var had := was if was > 0 else sel
+	var other := chapter(had) != mine
+	var neu := fresh()
+	var nx := up_next()
+	# Der Strom fließt ab dem Stück, das alter und neuer Weg gemeinsam haben, in derselben Zone zieht er sich auch zurück
+	var path: Array = way.call(sel)
+	var long := Kit.length(path)
+	var flow := {"q": path, "path": path, "from": long, "to": long, "wait": 0.56 if neu and had != sel else 0.0}
+	if other:
+		flow.from = Kit.length(root + [V(bx, by.call(mini(chapter(had), mine)))]) - 7
+	elif had != sel:
+		flow.from = Kit.length(way.call(had))
+		if had > sel:
+			flow.path = way.call(had)
 		else:
-			wires.append({"id": "L%d" % l.n, "p": [V(vw / 2, DY - DR + 4), V(vw / 2, lane), V(x, lane), V(x, r2)]})
-			wires.append({"id": "L%d" % l.n, "quiet": true, "p": [V(x, r2), V(x, r2 - dr / 2), V(x + d, r2 - dr / 2), V(x + d, b - 6)]})
-	wires.append(via_disc())
-	wires.append(from_pad("set"))
+			flow.from = minf(long, flow.from)
+	var late: float = flow.wait + 0.25
+	var items := [settings_button(), btn("start", 16, cy, cw, ch)]
+	for l in levels:
+		var p: Vector2 = pos[l.n - 1]
+		items.append(btn("L%d" % l.n, p.x - cell / 2, p.y - bh / 2, cell, bh, [["padring", cell / 2, bh / 2, pk]] if l.open else [], [],
+			{"num": l.n, "lock": not l.open, "on": l.n == sel, "k": pk, "next": l.n == nx, "fresh": l.n == neu}))
 	return {
-		"main": "start", "head": ["Level", ""], "wires": wires, "items": items,
+		"main": "start", "head": ["Level|viele", ""], "wires": [via_disc(), from_pad("set")], "items": items, "flow": flow,
+		"tone": [587, 0.24, 0.92] if neu else [ZONE_TONE[mine], 0.12, 0.25] if other else [],
 		"low": func():
 			rail(2, vw - 172)
-			var quer := []
-			for i in 5:
-				if not levels[i].open:
-					if not sm:
-						k.trace([V(cx.call(i), r1), V(cx.call(i), b - 6)], 1.5, 0.5)
-				else:
-					quer.append(i if i < 2 else i - 1 if i > 2 else 2)
-			for i in range(5, 9):
-				if not quer.has(i - 5):
-					k.trace([V(cx.call(i - 5), r2), V(cx.call(i - 4), r2)], 1.5, 0.5)
-			for i in 4:
-				if not levels[i + 1].open:
-					k.trace([V(cx.call(i), r1), V(cx.call(i + 1), r1)], 1.5, 0.5)
+			for i in ZONES.size():
+				k.pour(12, by.call(i) - bh / 2 + 1.5, vw - 24, bh - 3, 10)
+			var o := nx if nx else levels.size()
+			var top_: float = by.call(chapter(o))
+			k.trace([V(bx, top_), V(bx, cy + ch - 6)], 3.2, 1.0 if levels[-1].stars[0] else 0.42)
+			k.trace(root + [V(bx, top_)], 3.2)
+			for i in ZONES.size():
+				k.trace([V(bx, by.call(i)), pos[ZONES[i][2] - 1]], 2.4, 0.42)
+				if levels[ZONES[i][1] - 1].open:
+					k.trace([V(bx, by.call(i)), pos[clampi(o, ZONES[i][1], ZONES[i][2]) - 1]], 2.6)
 			corners(),
 		"high": func():
-			k.nine("kern", 16, cy, cw, ch, 0.8 if sm else 0.95)
+			k.nine("kern", 16, cy, cw, ch, minf(0.8, ch / 200))
 			face.call()
-			for i in levels.size():
-				k.put("pad" if levels[i].open else "padzu", cx.call(i % 5), r1 if i < 5 else r2, 0.88 if sm else 0.96)
-			k.put("loch", vw - 44, top0() + 15, 0.56)}
+			for i in ZONES.size():
+				_part_of(i, kx, kw, y0.call(i), h)
+				k.put("via", bx, by.call(i), 1.05, Color(1, 1, 1, 1.0 if levels[ZONES[i][1] - 1].open else 0.5))
+				var t := Words.t(ZONES[i][0])
+				var fs := fit(t, kw - 1, 12.0 if bh < 54 else 13.5, 10)
+				k.row(t, kx, by.call(i) + bh / 2 - (17 if bh < 54 else 20), fs * 1.2, fs, 600, Kit.PRINT if i == mine else Kit.MATT, 0, -0.01)
+			for l in levels:
+				var p: Vector2 = pos[l.n - 1]
+				if l.n == nx and l.n != neu:
+					k.glow(_shine, p, 46 * pk)
+				k.put("pad" if l.open and l.n != neu else "padzu", p.x, p.y, pk)
+			k.put("loch", vw - 44, top0() + 15, 0.56),
+		"alive": func(age: float):
+			var t := 99.0 if Kit.calm or not other else age - late
+			if mine != 3:
+				_wake(3, kx, kw, y0.call(3), h, 0, 0)
+			_wake(mine, kx, kw, y0.call(mine), h, t, 0.0 if Kit.calm else air_turn(age - late if other else age + 1.15)),
+		"key": func(p: Vector2, q: float, a: float, halo: bool):    # leuchtende Taste
+			if halo:
+				k.glow(_shine, p, 46 * q, Color(1, 1, 1, a))
+			var o := Kit.oct(p, 19.5 * q)
+			var r := 19.5 * q
+			k.c.draw_colored_polygon(k.pxs(o), Color(1, 1, 1, a), PackedVector2Array(o.map(func(v): return (v - p) / (2 * r) + V(0.5, 0.5))), _key)
+			k.line(Kit.shut(o), Color(Color("fff6dc"), a), 1.1)}
 
 
 # ---------------------------------------------------------------- Einstellungen: Lötbrücken schalten Piezo, Flachspule und Sensor zu
@@ -466,7 +661,7 @@ func _trio(next: String) -> Dictionary:
 	var ty := h - (31 if small() else 36)
 	var items := [
 		btn("again", xl - mw / 2, y - h / 2, mw, h, [], [tx("Nochmal", "", 0, ty, mw, 0.5, true)]),
-		btn("levels", xr - mw / 2, y - h / 2, mw, h, [], [tx("Level", "", 0, ty, mw, 0.5, true)])]
+		btn("levels", xr - mw / 2, y - h / 2, mw, h, [], [tx("Level|viele", "", 0, ty, mw, 0.5, true)])]
 	if next:
 		items.append(btn(next, vw / 2 - 40, y - h / 2, 80, h, [["zuh", 40, h / 2, 0.92]]))
 	items.append(pin("again", V(xl, DY)))
@@ -566,7 +761,7 @@ func _end() -> Dictionary:
 	var l: Dictionary = levels[level - 1]
 	return {
 		"main": "next" if on else "levels" if gone else "again",
-		"title": gone, "head": ["Der Computer ist aus", "Alle zehn Level geschafft"] if gone else [l.name + " geschafft" if r.won else "Verbindung getrennt", ""],
+		"title": gone, "head": ["Der Computer ist aus", "Alle 15 Level geschafft"] if gone else ["", ""],
 		"wires": t.wires + [from_disc("levels")], "items": t.items,
 		"low": func():
 			if room > 290:
@@ -611,13 +806,13 @@ func _end() -> Dictionary:
 				_knob(vw / 2, t.y, 24 if small() else 27)
 			goal_texts(g)
 			if not gone:
-				k.row(l.name + " geschafft" if r.won else "Verbindung getrennt", 42, cy + 15, 19.2, 16, 600, Kit.PRINT, 0, -0.02)
+				k.row(Words.t("%s geschafft", [l.name]) if r.won else Words.t("Verbindung getrennt"), 42, cy + 15, 19.2, 16, 600, Kit.PRINT, 0, -0.02)
 			var fs := 31.0 if small() else 38.0
 			var by := my - (24 if ch < 100 else 28)
 			k.row(str(int(r.cells)), 42, by, fs, fs, 700, Kit.PRINT, 0, -0.05)
 			k.ink(" / %d" % l.cells, 42 + k.wide(str(int(r.cells)), fs, 700, -0.05), by + fs * 0.84, 19, 600, Kit.MATT, 0, -0.02)
-			k.row("Zellen", 43, my + 12, 17.5, 13, 400, Kit.MATT)
-			k.row("%d %s verloren" % [r.lost, "Scheiben" if r.lost > 1 else "Scheibe"] if r.lost else "keine Scheibe verloren", vw - 36, my + 12, 17.5, 13, 400, Kit.MATT, 1.0)}
+			k.row(Words.t("Zellen"), 43, my + 12, 17.5, 13, 400, Kit.MATT)
+			k.row(Words.t("%s Scheiben verloren" if r.lost > 1 else "%s Scheibe verloren", [r.lost]) if r.lost else Words.t("keine Scheibe verloren"), vw - 36, my + 12, 17.5, 13, 400, Kit.MATT, 1.0)}
 
 
 # ---------------------------------------------------------------- Info: Typenschild, drei Lizenzbausteine an einer Leitung, unten zwei Links nach draußen
@@ -660,7 +855,7 @@ func _info() -> Dictionary:
 	var pad := 0.64 if xs else 0.8
 	var wires := [from_left([V(ML, ct + hc / 2), V(20, ct + hc / 2)])]
 	var items := []
-	var rows := [["godot", "Godot Engine", "MIT-Lizenz"], ["parts", "Drittkomponenten", "%d Einträge" % Licenses.parts().size()], ["sora", "Schrift Sora", "SIL Open Font License 1.1"]]
+	var rows := [["godot", "Godot Engine", "MIT-Lizenz"], ["parts", "Drittkomponenten", Words.t("%s Einträge", [Licenses.parts().size()])], ["sora", "Schrift Sora", "SIL Open Font License 1.1"]]
 	for i in 3:
 		var y: float = m.ys[i]
 		wires.append(seam("x-" + rows[i][0], [V(px, y), V(vw + 8, y)]))
@@ -696,7 +891,7 @@ func _info() -> Dictionary:
 				k.put("loch", x, DY, 0.62)
 			var fs := 18.0 if xs else 22.0 if sm else 26.0
 			k.row("Silicon Nebula", 38, mid - (11 if xs else 25 if sm else 30), fs * 1.1, fs, 700, Kit.PRINT, 0, -0.035)
-			var version := "Version %s (%s)" % [ProjectSettings.get_setting("application/config/version"), ProjectSettings.get_setting("application/config/build")]
+			var version := Words.t("Version %s (%s)", [ProjectSettings.get_setting("application/config/version"), ProjectSettings.get_setting("application/config/build")])
 			if xs:
 				k.row(version, vw - 36, mid - 9, 18, 13, 400, Kit.MATT, 1.0)
 			else:

@@ -70,12 +70,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ios"
           "$GD" --headless --path godot --export-release iPhone "$RUNNER_TEMP/ios/SiliconNebula.ipa"
           test -d "$RUNNER_TEMP/ios/SiliconNebula.xcodeproj"
-          # Die Vorlage von Godot meldet die App als englisch, das Spiel ist deutsch
+          # Die Vorlage von Godot meldet die App nur als englisch, das Spiel gibt es auf Deutsch und Englisch
           cd "$RUNNER_TEMP/ios"
           project=SiliconNebula.xcodeproj/project.pbxproj
           sed -i -E 's/developmentRegion = en;/developmentRegion = de;/; s/^([[:space:]]*)en,$/\1de,/; s/name = en; path = en\.lproj/name = de; path = de.lproj/' "$project"
           plist=$(find . -name "*-Info.plist" -not -path "*.xcframework/*")
           sed -i '/<key>CFBundleDevelopmentRegion<\/key>/{n;s/>en</>de</}' "$plist"
+          sed -i '0,/<dict>/s//<dict>\n\t<key>CFBundleLocalizations<\/key>\n\t<array><string>de<\/string><string>en<\/string><\/array>/' "$plist"
           mv "$(dirname "$plist")/en.lproj" "$(dirname "$plist")/de.lproj"
           grep -q "developmentRegion = de;" "$project" && grep -q "path = de.lproj" "$project"
           grep -A1 CFBundleDevelopmentRegion "$plist" | grep -q ">de<"
@@ -105,6 +106,7 @@ jobs:
             -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/SiliconNebula.xcarchive" CODE_SIGNING_ALLOWED=NO
           app=$(ls -d "$RUNNER_TEMP/SiliconNebula.xcarchive/Products/Applications/"*.app)
           test "$(plutil -extract CFBundleDevelopmentRegion raw "$app/Info.plist")" = de && test -d "$app/de.lproj"
+          test "$(plutil -extract CFBundleLocalizations.1 raw "$app/Info.plist")" = en
           strings "$app/SiliconNebula" | grep REDUCE_MOTION > /dev/null
           # Ohne Startbild und Szenen startet eine mit dem iOS-27-SDK gebaute App nicht
           plutil -p "$app/Info.plist" | grep -E "DTSDKName|UILaunchStoryboardName|UIApplicationSceneManifest"

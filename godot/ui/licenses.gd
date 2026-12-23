@@ -4,13 +4,18 @@ extends RefCounted
 
 ## Adressen für die beiden Links nach draußen. Solange eine leer ist, sagt die Taste das und öffnet nichts.
 const LINKS := {"privacy": "https://joschamoritz.github.io/silicon-nebula/datenschutz/", "support": "https://joschamoritz.github.io/silicon-nebula/support/"}
+const LINKS_EN := {"privacy": "https://joschamoritz.github.io/silicon-nebula/en/privacy/", "support": "https://joschamoritz.github.io/silicon-nebula/en/support/"}
 const TEXT := Color("d3d6d6")
 
 static var _parts: Array[Dictionary] = []
 
 
+static func link(id: String) -> String:
+	return (LINKS_EN if Words.english else LINKS)[id]
+
+
 static func domain(id: String) -> String:
-	return LINKS[id].get_slice("//", 1).get_slice("/", 0).trim_prefix("www.") if LINKS[id] else "Adresse fehlt"
+	return link(id).get_slice("//", 1).get_slice("/", 0).trim_prefix("www.") if link(id) else "Adresse fehlt noch"
 
 
 ## Drittkomponenten alphabetisch: n Name, l Lizenz, c Urheber. Godot selbst hat eine eigene Seite.
@@ -47,7 +52,7 @@ static func rows(small: bool) -> Array:
 	for i in parts().size():
 		var p := _parts[i]
 		var name_ := _block(p.n, 14.5 if small else 15.0, 600, Kit.PRINT, 1.3, 8, 0, -0.01)
-		var kind := _block(_name(p.l.replace(" and ", " und ").replace(" or ", " oder ")), 13, 400, Kit.MATT, 1.5 if small else 1.55, 0, 9)
+		var kind := _block(_name(p.l if Words.english else p.l.replace(" and ", " und ").replace(" or ", " oder ")), 13, 400, Kit.MATT, 1.5 if small else 1.55, 0, 9)
 		name_.row = i
 		kind.end = i
 		out.append(name_)

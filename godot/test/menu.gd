@@ -1,6 +1,6 @@
 extends SceneTree
 ## Bedient das Menü mit echten Berührungen, prüft jeden Schritt und speichert Bilder.
-## Aufruf: godot --path . --script res://test/menu.gd -- <Zielordner> [Breite Höhe Faktor [Rand oben, Rand unten in Punkten]]
+## Aufruf: godot --path . --script res://test/menu.gd -- <Zielordner> [Breite Höhe Faktor [Rand oben, Rand unten in Punkten [Sprache]]]
 
 const FILE := "user://test-progress.json"
 
@@ -20,7 +20,8 @@ func _init() -> void:
 	if args.size() > 3:
 		size = Vector2i(int(args[1]), int(args[2]))
 		_scale = float(args[3])
-	DirAccess.remove_absolute(FILE)
+	for end in ["", ".new", ".old"]:
+		DirAccess.remove_absolute(FILE + end)
 	_run.call_deferred(size)
 
 
@@ -33,6 +34,7 @@ func _run(size: Vector2i) -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 5:
 		_main.edges = Vector2(float(args[4]), float(args[5]))
+	_main.language = args[6] if args.size() > 6 else "de"
 	print("Fenster %s, Fläche %s" % [root.size, root.get_visible_rect().size])
 	_main.progress = Progress.new(FILE)
 	var levels: Array = JSON.parse_string(FileAccess.get_file_as_string("res://data/levels.json"))
@@ -70,6 +72,23 @@ func _run(size: Vector2i) -> void:
 	await _shot("gesperrt")
 	await _press("L4")
 	_check(_menu.pages.sel == 4, "Level 4 gewählt")
+	await _shot("signalwege")
+	for n in [1, 7]:
+		await _press("L%d" % n)
+		await _shot("zone")
+	_check(_menu.pages.up_next() == 7 and _menu.pages.fresh() == 0, "Level 7 ist als Nächstes dran")
+	_main.progress.record(levels[6].id, true, 1, 20, 0)
+	_menu.pages.level = 7
+	_menu.pages.result = {"won": true}
+	await _tap(_spot("set"))
+	await _wait(1.8)
+	_menu._act("levels")
+	_check(_menu.pages.sel == 8, "neu geöffnetes Level 8 ist gewählt")
+	for t in [0.3, 0.6, 0.5]:
+		await _wait(t)
+		await _shot("zuendet")
+	await _wait(1.0)
+	await _press("L4")
 	await _press("set")
 	await _expect("settings")
 	await _press("music")
@@ -161,7 +180,7 @@ func _run(size: Vector2i) -> void:
 			_main.pause_game()
 			_main.play(0, false)                 # in der Pause umgeschaltet
 		await _wait(1.5)
-		_check(_main.view._boards.any(func(b): return b.map.resource_path.contains("tilt")) == tilt, "Aufdruck nennt " + ("Neigen" if tilt else "Finger"))
+		_check(_main.slabs._slabs.keys().any(func(p): return p.contains("tilt")) == tilt, "Aufdruck nennt " + ("Neigen" if tilt else "Finger"))
 		await _shot("aufdruck")
 	_main.play(2, true)
 	await _wait(0.2)
@@ -169,14 +188,18 @@ func _run(size: Vector2i) -> void:
 	_main.g.state = "over"
 	await _wait(2.6)
 	await _expect("end")
-	_menu.pages.level = 10
-	_main.level = 9
+	_menu.pages.level = 15
+	_main.level = 14
 	_menu.end({"won": true, "cells": 27, "lost": 1, "now": [true, true, false]})
 	await _wait(1.4)
 	await _shot("aus")
 	_menu.show_page("zero")
 	await _wait(1.4)
 	await _shot("nullpunkt")
+	_menu.show_page("levels")
+	await _wait(1.4)
+	var open := Words.missing.filter(func(q): return not q.contains("github.io") and not q.ends_with(" entries"))
+	_check(open.is_empty(), "alle Texte übersetzt %s" % [open])
 	print("%d Prüfungen fehlgeschlagen" % _bad if _bad else "Menü in Ordnung")
 	quit(_bad)
 

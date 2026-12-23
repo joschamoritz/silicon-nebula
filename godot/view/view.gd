@@ -10,6 +10,7 @@ const CELL := Color("ffb02e")
 const GOLD := Color("d8a63a")
 const BONE := Color("f4f5f3")
 const GLOW := 0.7                 ## ruhiges Licht der Ladefelder und des Ziels
+const ARC := Color("d9ccff")       ## Entladung der heißen Ladung
 const GROOVE := Color("3b3a37")   ## leere Laderille
 ## Kleiner Abschluss, Zeiten in Sekunden
 const DOCK := 0.22
@@ -34,6 +35,11 @@ var charged := 0.0
 var last := false             ## letztes Level: am Ziel sitzt der Hauptschalter
 var layers := {}
 var machines: Machines
+var cues: Array[Dictionary] = []     ## Klänge, die erst das Bild auslöst. main.gd holt sie ab
+var _track: Track
+var _latch: Latch
+var _air: Air
+var _solder: Solder
 var _shake := 0.0
 var _flash := 0.0
 var _flash_color := BONE
@@ -93,16 +99,26 @@ func setup(rules: Rules, level: int, final: bool, slabs: Slabs) -> void:
 			["pad", "pad", 10, false], ["one", "one", 20, true], ["two", "two", 20, true], ["post", "post", 80, false], ["ring2", "disc/rille2", 130, true],
 			["lane", "lane", 11, true], ["prongs", "prongs", 70, false], ["can", "can", 80, false], ["eye", "glow", 90, true], ["arc", "arc", 90, true],
 			["surge0", "surge0", 130, true], ["surge1", "surge1", 130, true], ["surge2", "surge2", 130, true], ["burst", "burst", 140, true],
-			["rail", "bar", 16, false], ["shard", "shard", 140, false], ["strut", "strut", 14, false], ["dash", "bar", 17, false],
+			["rail", "bar", 16, false], ["shard", "shard", 140, false], ["strut", "strut", 14, false],
 			["choke1", "choke1", 60, false], ["choke2", "choke2", 60, false], ["coil_glow", "glow", 61, true],
 			["tongue1", "tongue1", 92, false], ["tongue2", "tongue2", 92, false], ["tongue3", "tongue3", 92, false], ["tongue4", "tongue4", 92, false],
 			["coil1", "coil1", 93, false], ["coil2", "coil2", 93, false], ["coil3", "coil3", 93, false], ["coil4", "coil4", 93, false],
 			["head1", "head1", 94, false], ["head2", "head2", 94, false], ["head3", "head3", 94, false], ["head4", "head4", 94, false],
+			["pad_hot", "padh", 10, false], ["three", "three", 20, true], ["leap", "bogen", 21, true], ["iron", "kolben", 11, false], ["iron_far", "kolbenum", 11, false], ["iron_tip", "spitze", 22, true],
+			["ring3", "ring3", 130, true], ["arc3", "funke", 131, true], ["strike0", "blitz0", 132, true], ["strike1", "blitz1", 132, true], ["strike2", "blitz2", 132, true],
 			["main", "main", 10, false], ["main_ring", "mainring", 11, false], ["main_slit", "mainslit", 12, true], ["main_on", "maini", 12, true],
 			["main_off", "maino", 12, true], ["main_sign", "mainsign", 12, true], ["main_gap", "maingap", 46, true]]:
 		layers[l[0]] = Sprites.make(self, load("res://art/%s.png" % (l[1] if "/" in l[1] else "parts/" + l[1])), l[2], l[3])
 	_find_trays()
 	machines = Machines.new(self, plan.lanes)
+	if Track.needed(g.rows):
+		_track = Track.new(self, way)
+	if g.latches or g.parts:
+		_latch = Latch.new(self)
+	if Air.needed(g.rows):
+		_air = Air.new(self)
+	if g.solders:
+		_solder = Solder.new(self)
 	if last:
 		_night = Fields.make(self, "night", 95)
 		_night.add(Rect2(g.exit_x - 45.0, g.exit_y - 45.0, 90, 90))
@@ -177,6 +193,11 @@ func event(e: Dictionary) -> void:
 			flare(0.5, BONE)
 			_arrive = {"y": g.check_y, "t": 0.0}
 		"charge": flare(1.0, Machines.TONE[e.color])
+		"melt": flare(0.8, Machines.TONE.hot)
+		"shield": flare(0.6, BONE)
+		"shieldout":
+			_shake = 0.15
+			flare(0.8, BONE)
 		"shotdown":
 			_shake = 0.3
 			_gone = 1.0
@@ -214,6 +235,14 @@ func draw_frame(dt: float) -> void:
 	_draw_disc(dt, pos, speed, off)
 	_draw_parts(dt, pos)
 	machines.draw_frame(dt, pos, off > 0.0)
+	if _track:
+		_track.draw_frame(dt)
+	if _latch:
+		_latch.draw_frame(dt)
+	if _air:
+		_air.draw_frame(dt)
+	if _solder:
+		_solder.draw_frame()
 	if last:
 		_draw_switch(off)
 	else:
@@ -232,7 +261,7 @@ func _move_camera(dt: float, pos: Vector2, off: float) -> void:
 	tall = half * size.y / size.x
 	var speed_y := 0.0 if _seat else g.vy
 	var aim := Vector2(clampf(pos.x * 0.75, -5.5 + half, 5.5 - half),
-			maxf(tall - 1.9, minf(g.rows.size() - tall + 3.0, pos.y - tall * 0.16 + clampf(speed_y * 0.18, -1.6, 1.6))))
+			maxf(tall - 1.9, minf(g.rows.size() - tall + 3.0, pos.y - tall * 0.16 + clampf(speed_y * 0.18, -1.6, 1.6) - g.rushing * 0.32)))   # auf der Tempostrecke weiter vorausschauen
 	if off > 0.0 and not Kit.calm:
 		aim.y = g.exit_y + tall * 0.30
 	if not _framed or absf(cam.y - aim.y) > 30.0:
@@ -286,9 +315,37 @@ func _draw_disc(dt: float, pos: Vector2, speed: float, off: float) -> void:
 	layers.rotor.put(pos.x, pos.y, size, size, _spin, Color(1, 1, 1, 1.0 - 0.62 * _blur), dim)
 	layers.shine.put(pos.x, pos.y, size, size, 0.0, Color(1, 1, 1, 1.0 - _blur), dim)
 	layers.hub.put(pos.x, pos.y, size, size, 0.0, Color.WHITE, dim)
-	layers["ring2" if charge == "pink" else "ring"].put(pos.x, pos.y, size, size, 0.0, _charge_tone if charge != "" else GROOVE, dim * power)
+	layers[{"pink": "ring2", "hot": "ring3"}.get(charge, "ring")].put(pos.x, pos.y, size, size, 0.0, _charge_tone if charge != "" else GROOVE, dim * power * (1.35 if charge == "hot" else 1.0))
+	if charge == "hot":
+		_draw_strikes(pos, size, dim * power)
 	if _flash > 0.01:
 		layers.bloom.put(pos.x, pos.y, size * 1.15, size * 1.15, 0.0, _flash_color, _flash * 0.55)
+
+
+## Heiße Ladung: Lichtbögen springen an den Lücken des Rings über, dazwischen schlagen Blitze über den Rand
+func _draw_strikes(pos: Vector2, size: float, power: float) -> void:
+	for i in 3:
+		layers.arc3.put(pos.x, pos.y, size, size, -i * TAU / 3.0, ARC, leap(i) * 1.3 * power)
+	if Kit.calm:
+		return
+	for j in 2:
+		var q := t / 0.28 - j * 0.4
+		var n := floorf(q)
+		var u := q - n
+		if u >= 0.8 or (j == 1 and fposmod(n, 2.0) != 1.0):
+			continue
+		var turn := -fposmod(n + j, 3.0) * TAU / 3.0 + (Machines._hash(n, 21 + j) - 0.5) * 0.7
+		var s := size * (1.65 + 0.4 * Machines._hash(n, 31 + j))
+		layers["strike%d" % int(Machines._hash(n, 11 + j) * 3.0)].put(pos.x, pos.y, s, s, turn, ARC, 2.0 * (1.0 - pow(u / 0.8, 2.0)) * (0.75 + 0.25 * sin(u * 50.0)) * power)
+
+
+## Helligkeit des Lichtbogens an Lücke i: alle 0,4 s an der nächsten, bei reduzierter Bewegung schwach an allen
+func leap(i: int, off := 0.0) -> float:
+	if Kit.calm:
+		return 0.45
+	var q := (t + off) / 0.4
+	var u := q - floorf(q)
+	return 1.5 * maxf(0.0, 1.0 - u * 1.7) * (0.85 + 0.15 * sin(u * 40.0)) if posmod(floori(q), 3) == i else 0.0
 
 
 func _draw_parts(dt: float, pos: Vector2) -> void:
@@ -385,9 +442,10 @@ func _draw_goal(done: float) -> void:
 		var k := 0.45 * _ramp(s, LAMP, done) if Kit.calm else _ramp(s, s + 0.08, done) * (1.0 - 0.55 * _ramp(s + 0.1, s + 0.45, done))
 		if k > 0.01:
 			layers["pins%d" % i].put(at.x, at.y, 2.3, 2.3, 0.0, CELL, k)
+	var step := nr * 9 / 14                # neun Leuchten für die vierzehn Level vor dem letzten
 	for i in 9:
-		var k := 1.2 if i < nr else 0.0
-		if i == nr:
+		var k := 1.2 if i < step else 0.0
+		if i == step:
 			k = 1.8 * _ramp(LAMP, LAMP + 0.1, done) - 0.6 * _ramp(LAMP + 0.12, LAMP + 0.4, done)
 		if k > 0.01:
 			layers.lamp.put(at.x - 0.611 + i * 0.1527, at.y - 0.903, 0.2, 0.2, 0.0, CELL, k)

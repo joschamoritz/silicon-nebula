@@ -6,7 +6,7 @@ uniform float two;
 uniform float hit;
 
 // smoothstep mit vertauschten Rändern ist nicht auf jeder Grafikkarte festgelegt
-float ss(float a, float b, float x) { float k = clamp((x - a) / (b - a), 0., 1.); return k * k * (3. - 2. * k); }
+float ss(float a, float b, float x) { float w = clamp((x - a) / (b - a), 0., 1.); return w * w * (3. - 2. * w); }
 float bar(float y, float w){ return ss(w+.018, w-.006, abs(y)); }
     void fragment(){ float y = (UV.y-.5)*1.4;
       float core = two > .5 ? bar(y-.15,.022)+bar(y+.15,.022) : bar(y,.034);

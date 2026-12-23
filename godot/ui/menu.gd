@@ -6,7 +6,7 @@ extends Control
 
 signal clicked(freq: float, loud: float)       ## Tastenton
 
-const CAP := {"start": "Los", "tilt": "Neigen", "finger": "Finger", "zero": "Nullpunkt setzen", "back": "Zurück", "play": "Weiter", "next": "Weiter", "again": "Nochmal", "levels": "Level wählen"}
+const CAP := {"start": "Los", "tilt": "Neigen", "finger": "Finger", "zero": "Nullpunkt setzen", "back": "Zurück", "play": "Weiter|Pause", "next": "Weiter|nächstes", "again": "Nochmal", "levels": "Level wählen"}
 const TRAVEL := 70.0
 const DR := Pages.DR
 
@@ -270,7 +270,7 @@ func _refresh() -> void:
 	pages.music = host.progress.get_option("music")
 	pages.tilt = host.tilt_on
 	if mode == "start":
-		pages.sel = pages.levels.filter(func(l): return l.open).size()
+		pages.sel = pages.up_next() if pages.up_next() else pages.levels.size()
 		pages.level = pages.sel
 
 
@@ -385,6 +385,11 @@ func show_page(m: String, still := false) -> void:
 	_world.add_child(p)
 	_page = p
 	_light(_now(m, p.d))
+	if m == "levels":
+		pages.was = pages.sel
+		pages.seen = pages.up_next() if pages.up_next() else pages.levels.size() + 1
+		if p.d.tone:
+			_ring(p, p.d.tone)
 	if moved and not Kit.calm:
 		_arrive(p)
 	if same or still:
@@ -405,8 +410,16 @@ func show_page(m: String, still := false) -> void:
 		var a := _world.position
 		_world_tween = create_tween()
 		_world_tween.tween_method(func(t: float): _world.position = a.lerp(goal, Kit.ease_css(t, 0.5, 0.05, 0.15, 1.0)), 0.0, 1.0, 0.72)
-	_label(CAP[p.d.main])
+	_label(Words.t(CAP[p.d.main]))
 	_board(true)
+
+
+## Klang einer neuen Zone oder eines neu geöffneten Levels, im Takt mit dem Bild
+func _ring(p: Page, tone: Array) -> void:
+	if not Kit.calm:
+		await get_tree().create_timer(tone[2]).timeout
+	if is_instance_valid(p) and p == _page:
+		clicked.emit(float(tone[0]), tone[1])
 
 
 ## Der Strom der alten Seite kommt am linken Rand der neuen an und verlischt wieder
@@ -499,6 +512,8 @@ func _current(q: Array, w: float) -> void:
 
 func _draw_flow(p: Page) -> void:
 	_draw_signals(p.sigs)
+	if p.d.has("flow"):
+		_draw_stream(p)
 	for w in p.d.wires:
 		if not p.lit.has(w.id) or p.lit[w.id] <= 0:
 			continue
@@ -508,6 +523,17 @@ func _draw_flow(p: Page) -> void:
 			var t: float = p.dots.get(w.id, 0.0)
 			var a := minf(1, minf(t / 0.08, (1 - t) / 0.12))
 			k.glow(_sig, _part(w.q, maxf(0.001, t))[-1], 9 * 1.41, Color(1, 1, 1, a))
+
+
+## Levelseite: Der Strom fließt in 0,4 s vom alten zum neuen Platz, danach läuft ein einzelner Lichtpunkt den Weg entlang
+func _draw_stream(p: Page) -> void:
+	var f: Dictionary = p.d.flow
+	var t := 1.0 if Kit.calm else clampf((p.age - f.wait) / 0.4, 0, 1)
+	_current(Kit.span(f.path, 0, lerpf(f.from, f.to, Kit.ease_css(t, 0.4, 0, 0.2, 1))), 1.0)
+	var on: float = p.age - f.wait - 0.45
+	if on > 0 and not Kit.calm:
+		var u := fposmod(on / maxf(2.6, f.to / 170), 1.0)
+		k.glow(_sig, _part(f.q, maxf(0.001, u))[-1], 9 * 1.41, Color(1, 1, 1, minf(1, minf(u / 0.08, (1 - u) / 0.12))))
 
 
 func _on(o: Dictionary, p: Page) -> bool:
@@ -521,23 +547,30 @@ func _on(o: Dictionary, p: Page) -> bool:
 func _draw_over(p: Page) -> void:
 	var h2 := _h2()
 	var y := pages.top0()
-	for t in k.wrap(p.d.head[0], pages.vw - 48, h2, 700, -0.035) if p.d.get("title") else []:
+	for t in k.wrap(Words.t(p.d.head[0]), pages.vw - 48, h2, 700, -0.035) if p.d.get("title") else []:
 		k.row(t, 24, y, h2 * 1.12, h2, 700, Kit.PRINT, 0, -0.035)
 		y += h2 * 1.12
 	if p.d.has("sensor"):
 		_draw_hints(p)
 	if p.d.get("title") and p.d.head[1]:
 		var f := 14.0 if pages.small() else 15.0
-		k.row(p.d.head[1], 24, y + (4 if pages.small() else 6), f * 1.35, f, 400, Kit.MATT)
+		k.row(Words.t(p.d.head[1]), 24, y + (4 if pages.small() else 6), f * 1.35, f, 400, Kit.MATT)
+	if p.d.has("alive"):
+		p.d.alive.call(p.age)
 	for i in p.d.items.size():
 		var o: Dictionary = p.d.items[i]
 		var a: float = p.state.get(i, 0.0)
 		var dx: float = sin(p.shake[i] * TAU) * -4 if p.shake.has(i) and not Kit.calm else 0.0
-		if a > 0:
+		var up := clampf((p.age - 0.92) / 0.26, 0, 1) if o.get("fresh") and not Kit.calm else 1.0    # ein neu geöffneter Platz zündet
+		if a * up > 0:
 			for l in o.lots:
-				k.put(l[0], l[1] + dx, l[2], l[3], Color(1, 1, 1, a))
+				k.put(l[0], l[1] + dx, l[2], l[3], Color(1, 1, 1, a * up))
 		if o.has("num"):
-			k.ink(str(o.num), o.r.get_center().x + dx, o.r.get_center().y + 17 * 0.34, 17, 600 if o.lock else 700, Color("8d9092") if o.lock else Color("201603"), 0.5)
+			var mid: Vector2 = o.r.get_center() + Vector2(dx, 0)
+			if o.next and up > 0:
+				p.d.key.call(mid, o.k, up, o.fresh)
+			var f := 15.0 if o.k < 0.8 else 17.0
+			k.ink(str(o.num), mid.x, mid.y + f * 0.34, f, 600 if o.lock else 700, Color("8d9092") if o.lock else Color("8d9092").lerp(Color("201603"), up), 0.5)
 		for t in o.texts:
 			var hot: bool = o.id == _hot or o.id == _down
 			k.row(t.t, t.x, t.y, t.size * 1.2, t.size, 600, Kit.CORE if hot else Kit.PRINT, t.al, t.gap)
@@ -864,7 +897,7 @@ func _label(t: String, dim := false) -> void:
 		var nr := _cap_nr
 		await get_tree().create_timer(2.2).timeout
 		if nr == _cap_nr and _page:
-			_label(CAP[_page.d.main])
+			_label(Words.t(CAP[_page.d.main]))
 
 
 func _hit(p: Vector2) -> String:
@@ -894,20 +927,20 @@ func press(id: String, linked := false) -> void:
 		show_page("settings")
 		return
 	if Licenses.LINKS.has(id):
-		if Licenses.LINKS[id]:
+		if Licenses.link(id):
 			clicked.emit(170.0, 0.35)
-			OS.shell_open(Licenses.LINKS[id])
+			OS.shell_open(Licenses.link(id))
 		else:
 			clicked.emit(80.0, 0.35)
 			_shake(id)
-			_label("Adresse fehlt noch", true)
+			_label(Words.t("Adresse fehlt noch"), true)
 		return
 	if id.begins_with("L"):
 		var n := int(id.substr(1))
 		if not pages.levels[n - 1].open:
 			clicked.emit(80.0, 0.35)
 			_shake(id)
-			_label("Öffnet sich nach Level %d" % (n - 1), true)
+			_label(Words.t("Öffnet sich nach Level %s", [n - 1]), true)
 			return
 		if n != pages.sel:
 			pages.sel = n
@@ -975,7 +1008,7 @@ func _act(id: String) -> void:
 			_back_to = mode
 			show_page("settings")
 		"levels":
-			pages.sel = pages.level
+			pages.sel = pages.fresh() if pages.result.get("won") and pages.fresh() else pages.level
 			show_page("levels")
 		"start":
 			pages.level = pages.sel
@@ -1201,7 +1234,7 @@ func _process(delta: float) -> void:
 			p.out.erase(id)
 			continue
 		p.dots[id] = fposmod(p.dots.get(id, 0.0) + dt / 2.6, 1.0)
-	var moved := p.name_ == "zero" or (p.d.has("sensor") and not Kit.calm)
+	var moved := p.name_ == "zero" or (p.d.has("sensor") and not Kit.calm) or p.d.has("alive")
 	if p.read and p.read.at != p.get_meta("at", -1.0):
 		p.set_meta("at", p.read.at)
 		moved = true

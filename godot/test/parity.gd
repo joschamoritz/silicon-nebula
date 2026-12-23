@@ -11,7 +11,8 @@ func _init() -> void:
 	var steps := 0
 	var spent := 0
 	for run in _read("res://data/traces.json"):
-		var g := Rules.new(levels[int(run.level)].rows)
+		var g := Rules.new(levels[int(run.level)].rows, 0, levels[int(run.level)].praise)
+		g.lives = int(run.get("lives", g.lives))
 		if run.has("place"):
 			g.x = run.place[0]
 			g.y = run.place[1]
@@ -52,7 +53,16 @@ func _init() -> void:
 
 
 func _state(g: Rules) -> Array:
-	return [g.x, g.y, g.h, g.vx, g.vy, g.vh, g.charge, g.state, float(g.lives), float(g.got), g.check_y]
+	return [g.x, g.y, g.h, g.vx, g.vy, g.vh, g.charge, g.state, float(g.lives), float(g.got), g.check_y, float(g.help), float(g.shield), g.rushing,
+		float(g.bullets.size()), _sum(g.bullets, func(s): return s.x + s.y), _sum(g.parts, func(p): return p.x + 2.0 * p.y if p.state == "loose" else 0.0),
+		_sum(g.latches + g.solders, func(l): return float(l.open)), _sum(g.plates, func(p): return float(p.state == "gone")), _sum(g.turrets, func(t): return t.wait)]
+
+
+func _sum(list: Array, value: Callable) -> float:
+	var all := 0.0
+	for i in list:
+		all += value.call(i)
+	return all
 
 
 func _read(path: String) -> Variant:

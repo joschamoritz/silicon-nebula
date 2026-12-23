@@ -16,7 +16,7 @@ void vertex() {
   vP = VERTEX; vC = VERTEX - UV + .5;
 }
 // smoothstep mit vertauschten Rändern ist nicht auf jeder Grafikkarte festgelegt
-float ss(float a, float b, float x) { float k = clamp((x - a) / (b - a), 0., 1.); return k * k * (3. - 2. * k); }
+float ss(float a, float b, float x) { float w = clamp((x - a) / (b - a), 0., 1.); return w * w * (3. - 2. * w); }
 float is(float e, float k){ return step(abs(e - k), .1); }
     void fragment(){
       vec2 q = vP - vC + .5;                                                 // 0 bis 1 im Feld, y nach unten
