@@ -17,6 +17,8 @@ var menu: Menu
 var hud: Hud
 var progress: Progress
 var sound: Sound
+var slabs := Slabs.new()
+var _parts := []               ## Bilder und Shader der Bauteile: erst Pfade, ab dem ersten Start die Dateien selbst
 var flow := 0.0                ## Tempo der Scheibe, geglättet: steuert die Musik
 var playing := false
 var tilt_on := false
@@ -124,12 +126,14 @@ func pause_game() -> bool:
 
 # ---------------------------------------------------------------- Spiel
 func begin() -> void:
+	if _parts and _parts[0] is String:
+		_parts = _parts.map(ResourceLoader.load_threaded_get)
 	if view:
 		view.queue_free()
 	g = Rules.new(_levels[level].rows)
 	view = LevelView.new()
 	add_child(view)
-	view.setup(g, level, level == _levels.size() - 1)
+	view.setup(g, level, level == _levels.size() - 1, slabs)
 	_owed = 0.0
 	_ended = 0.0
 	flow = 0.0
@@ -170,6 +174,7 @@ func _process(delta: float) -> void:
 	flow += (want - flow) * (1 - exp(-dt * (2.2 if want > flow else 0.8)))
 	sound.update(delta, flow)
 	if not playing:
+		_load_ahead()
 		return
 	var tilt := _input_tilt()
 	_owed += dt
@@ -200,6 +205,27 @@ func _process(delta: float) -> void:
 		var wait := 0.7 if g.state == "over" else 3.6 if view.last else 1.3
 		if before <= wait and _ended > wait:
 			_finish()
+
+
+## Lädt den Anfang der Level, die vom Menü aus gleich starten können
+func _load_ahead() -> void:
+	var next: Array = {"levels": [menu.pages.sel - 1], "pause": [level], "end": [level, level + 1]}.get(menu.mode, []) if menu else []
+	var paths := []
+	for nr in next:
+		if nr < _levels.size():
+			var rows: Array = _levels[nr].rows
+			for i in Slabs.span(rows.size() - 24, rows.size(), rows.size()):
+				paths.append(Slabs.path(nr, i, tilt_on))
+	slabs.hold("ahead", paths)
+	if not _parts and menu and menu.mode != "start":
+		for dir in ["res://art/parts/", "res://view/shader/"]:
+			for file in ResourceLoader.list_directory(dir):
+				_parts.append(dir + file)
+		_parts = _parts.filter(func(p): return ResourceLoader.load_threaded_request(p) == OK)
+
+
+func _exit_tree() -> void:
+	slabs.clear()
 
 
 func _buzz(ms: int, power: float, pause: float) -> void:

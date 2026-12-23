@@ -50,48 +50,34 @@ var _route_len := 0.0
 var _chunks: Array[ShaderMaterial] = []
 var _charge_tone := BONE
 var _boards: Array[Fields] = []
+var _shown: Array[String] = []  ## je Abschnitt der Pfad, der gerade zu sehen ist
+var _slabs: Slabs
 var _tilt := false
 var _night: Fields
 var _trays: Array[Array] = []
 var _eye := Vector2.ZERO
 
 
-## Liegt unverändert als WebP in der App, Godot würde es beim Einlesen wieder aufblähen
-static func _relief(file: String) -> Texture2D:
-	var im := Image.new()
-	im.load_webp_from_buffer(FileAccess.get_file_as_bytes(file))
-	return ImageTexture.create_from_image(im)
-
-
-## Der Aufdruck am Start von Level 1 nennt die gewählte Steuerung, der Abschnitt liegt dafür in zwei Fassungen vor
+## Der Aufdruck am Start von Level 1 nennt die gewählte Steuerung
 func steer(tilt: bool) -> void:
-	if tilt == _tilt:
-		return
 	_tilt = tilt
-	for i in _boards.size():
-		if ResourceLoader.exists("res://art/level%dtilt/color%d.png" % [nr + 1, i]):
-			var dir := "res://art/level%d%s/" % [nr + 1, "tilt" if tilt else ""]
-			_boards[i].map = load(dir + "color%d.png" % i)
-			_boards[i].shader.set_shader_parameter("normals", _relief(dir + "normal%d.webp" % i))
-			_boards[i].queue_redraw()
 
 
-func setup(rules: Rules, level: int, final: bool) -> void:
+func setup(rules: Rules, level: int, final: bool, slabs: Slabs) -> void:
 	g = rules
 	nr = level
 	last = final
+	_slabs = slabs
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var dir := "res://art/level%d/" % (level + 1)
-	var i := 0
-	while ResourceLoader.exists(dir + "color%d.png" % i):
-		var chunk := Fields.make(self, "board", 0, load(dir + "color%d.png" % i))
-		chunk.position = Vector2(-5.5, i * 16 - 0.5)
-		chunk.add(Rect2(0, 0, 11, 16))
-		chunk.shader.set_shader_parameter("normals", _relief(dir + "normal%d.webp" % i))
+	for i in Slabs.span(0, g.rows.size() - 1, g.rows.size()):
+		var chunk := Fields.make(self, "board", 0)
+		chunk.position = Vector2(-5.5, i * Slabs.ROWS - 0.5)
+		chunk.add(Rect2(0, 0, 11, Slabs.ROWS))
 		chunk.shader.set_shader_parameter("origin", chunk.position)
-		_chunks.append(chunk.shader)
+		chunk.hide()
 		_boards.append(chunk)
-		i += 1
+		_shown.append("")
 	var plan: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir + "plan.json"))
 	var way: Array = plan.main
 	for k in range(1, way.size()):
@@ -122,6 +108,36 @@ func setup(rules: Rules, level: int, final: bool) -> void:
 		_night.add(Rect2(g.exit_x - 45.0, g.exit_y - 45.0, 90, 90))
 		_night.shader.set_shader_parameter("heart", Vector2(g.exit_x, -g.exit_y))
 		_night.hide()
+
+
+## Hält die Platine rund um die Kamera und um den Kontrollpunkt bereit, zu dem ein Verlust zurückführt
+func _load_board() -> void:
+	var n := g.rows.size()
+	var seen := Slabs.span(cam.y - tall - 0.5, cam.y + tall + 0.5, n)
+	var need := {}
+	for i in seen + Slabs.span(cam.y - tall - Slabs.ROWS, cam.y + tall + Slabs.ROWS, n) + Slabs.span(g.check_y - tall * 1.2, g.check_y + tall, n):
+		need[i] = Slabs.path(nr, i, _tilt)
+	_slabs.hold("view", need.values())
+	_chunks.clear()
+	for i in _boards.size():
+		var b := _boards[i]
+		if not need.has(i):
+			if _shown[i]:
+				_shown[i] = ""
+				b.map = null
+				b.shader.set_shader_parameter("normals", null)
+				b.hide()
+			continue
+		if _shown[i] != need[i]:
+			var s := _slabs.take(need[i], seen.has(i))
+			if not s:
+				continue
+			_shown[i] = need[i]
+			b.map = s.color
+			b.shader.set_shader_parameter("normals", s.normal)
+			b.queue_redraw()
+			b.show()
+		_chunks.append(b.shader)
 
 
 ## Unter jeder Reihe Sprungfedern liegt eine gemeinsame Schale
@@ -228,6 +244,7 @@ func _move_camera(dt: float, pos: Vector2, off: float) -> void:
 	var px := size.x / (2.0 * half)
 	scale = Vector2(px, px)
 	position = size * 0.5 - _eye * px
+	_load_board()
 	for m in _chunks:
 		common(m)
 
