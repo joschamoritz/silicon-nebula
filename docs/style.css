@@ -1,7 +1,115 @@
-:root { color-scheme: light dark; }
-body { font: 1.0625rem/1.6 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
-h1 { font-size: 1.8rem; line-height: 1.2; }
-h2 { font-size: 1.2rem; margin-top: 2rem; }
-nav { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; }
-nav a { padding: .6rem 0; }
+/* Schrift: Sora, SIL Open Font License 1.1, siehe schrift/OFL.txt */
+@font-face { font-family: Sora; src: url(schrift/sora.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+  --platine: #0c0d0f;
+  --gold: #d8a63a;
+  --licht: #ffb02e;
+  --schrift: #f4f5f3;
+  --text: #d3d6d6;
+  --rand: 1rem;
+  --bahn: linear-gradient(90deg, #9c7426, #e3b44c 45%, #9c7426);
+  --bahn-quer: linear-gradient(#9c7426, #e3b44c 45%, #9c7426);
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+html { background: var(--platine); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; overflow-wrap: break-word;
+  font: 400 1rem/1.65 Sora, system-ui, sans-serif; color: var(--text);
+  background: url(bilder/bahnen-links.svg) left bottom no-repeat, url(bilder/bahnen-rechts.svg) right bottom no-repeat, var(--platine);
+}
+nav, main { max-width: 44rem; margin: 0 auto; padding: 0 max(var(--rand), env(safe-area-inset-right)) 0 max(var(--rand), env(safe-area-inset-left)); }
+main { padding-bottom: 10rem; isolation: isolate; }
+
+h1, h2 { color: var(--schrift); text-wrap: balance; }
+h1 { margin: 2.25rem 0 1rem; font-size: clamp(1.45rem, 1rem + 2.9vw, 2.25rem); font-weight: 700; line-height: 1.2; letter-spacing: -.03em; }
+h2 { margin: 0 0 .5rem; font-size: 1.125rem; font-weight: 600; line-height: 1.35; letter-spacing: -.01em; }
+p { margin: 0 0 .9rem; hyphens: auto; -webkit-hyphens: auto; }
+p:last-child { margin-bottom: 0; }
+strong { color: var(--schrift); font-weight: 600; }
 address { font-style: normal; }
+
+/* Der Innenabstand vergrößert nur die Tippfläche, nicht den Zeilenabstand */
+main a { color: #ffc65c; padding-block: .75rem; text-decoration: underline; text-decoration-color: var(--gold); text-decoration-thickness: 1.5px; text-underline-offset: .25em; }
+main a:hover { color: var(--schrift); }
+address a { display: inline-block; }
+a:focus-visible { outline: 2px solid var(--schrift); outline-offset: 2px; border-radius: 3px; }
+
+/* Rahmen eng um den Text, damit er die Nachbarzeilen nicht durchstreicht */
+main p a:focus-visible { padding-block: .1rem; }
+
+/* Menü: vier Anschlüsse an einer Leiterbahn, der aktuelle steht unter Strom */
+nav { display: grid; grid-template-columns: repeat(4, auto); padding-top: max(.5rem, env(safe-area-inset-top)); }
+nav a {
+  display: grid; align-content: center; justify-items: center; min-height: 4.25rem; padding: 0 .25rem 1.4rem;
+  font-size: .875rem; font-weight: 600; color: var(--text); text-decoration: none;
+  background: url(bilder/auge.webp) center bottom .1rem / 1.5rem no-repeat, var(--bahn) center bottom .8rem / 100% 2px no-repeat;
+}
+nav a:hover, nav a[aria-current] { color: var(--schrift); }
+nav a[aria-current] { background-image: url(bilder/zelle.webp), var(--bahn); background-size: 1.9rem, 100% 2px; background-position: center bottom -.1rem, center bottom .8rem; }
+nav a:focus-visible { outline-offset: -2px; }
+
+/* Bauteile */
+.schild, .mulde, .baustein { border: 0 solid transparent; }
+h1 + .schild + .mulde { margin-top: 2.25rem; }
+.schild { padding: 1.6rem 1.5rem; border-image: url(bilder/schild.webp) 100 fill / 45px / 14px; }
+.mulde { padding: 1.75rem 1.25rem 1.75rem 1rem; border-image: url(bilder/mulde.webp) 100 fill / 40px / 12px; }
+.baustein { padding: 1.1rem 1.25rem; border-image: url(bilder/baustein.webp) 100 fill / 34px / 11px; }
+
+/* Leiterbahn, an der die Abschnitte hängen */
+.bahn > section { position: relative; padding: 0 0 2.25rem 2.1rem; }
+.bahn > section:last-of-type { padding-bottom: 0; }
+.bahn > section::before { content: ""; position: absolute; left: .69rem; top: .75rem; bottom: -.75rem; width: 2px; background: var(--bahn-quer); }
+.bahn > section:last-of-type::before { bottom: 0; }
+.bahn > section::after { content: ""; position: absolute; left: 0; top: 0; width: 1.5rem; height: 1.5rem; background: url(bilder/auge.webp) center / contain no-repeat; }
+.stand { margin: 1.75rem 0 0 2.1rem; }
+
+/* Support: jede Frage ein Baustein */
+.fragen { margin: 2.25rem 0; }
+.fragen > section { padding-bottom: 1.5rem; }
+.fragen > section::before { top: 2rem; bottom: -2rem; }
+.fragen > section:last-of-type::before { content: none; }
+.fragen > section::after { top: 1.1rem; }
+
+/* Start */
+.start { display: grid; justify-items: center; padding-top: 1.25rem; }
+.start .scheibe { display: block; width: 13rem; height: 13rem; }
+.start .schild { position: relative; margin: 2.25rem 0 2rem; }
+.start .schild::before { content: ""; position: absolute; left: 50%; bottom: 100%; width: 34px; height: 3.6rem; margin-left: -17px; background: repeating-linear-gradient(90deg, #b98a30 0 2px, transparent 2px 8px); z-index: -1; }
+.start h1 { margin-top: 0; }
+.start > p { justify-self: start; }
+.start a { white-space: nowrap; }
+
+@media (max-width: 21.9rem) {
+  :root { --rand: .8rem; }
+  nav { grid-template-columns: 1fr 1fr; }
+  .schild { padding-inline: 1.1rem; }
+  .mulde { padding-inline: .5rem .9rem; }
+}
+@media (min-width: 48rem) {
+  body { font-size: 1.0625rem; }
+  nav { padding-top: 1.5rem; }
+  nav a { font-size: 1rem; }
+  .schild { padding: 2rem 2.25rem; }
+  .mulde { padding: 2.5rem 3rem 2.5rem 2rem; }
+  .baustein { padding: 1.4rem 1.6rem; }
+  .fragen > section::before { top: 2.2rem; bottom: -2.2rem; }
+  .fragen > section::after { top: 1.4rem; }
+  .start { grid-template-columns: 17rem 1fr; align-items: center; column-gap: 2.5rem; padding-top: 4rem; }
+  .start .scheibe { width: 17rem; height: 17rem; }
+  .start .schild { margin: 0; }
+  .start .schild::before { left: auto; right: 100%; bottom: auto; top: 50%; width: 4rem; height: 34px; margin: -17px 0 0; background: repeating-linear-gradient(#b98a30 0 2px, transparent 2px 8px); }
+  .start > p { grid-column: 2; margin-top: 2rem; }
+}
+@media print {
+  html, body { background: none; color: #000; }
+  nav, .scheibe { display: none; }
+  main { padding: 0; }
+  main a, h1, h2, strong { color: #000; }
+  .schild, .mulde, .baustein { border-image: none; padding: 0; }
+  .bahn > section { padding-left: 0; }
+  .bahn > section::before, .bahn > section::after, .start .schild::before { content: none; }
+  .stand { margin-left: 0; }
+}
