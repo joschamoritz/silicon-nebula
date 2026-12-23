@@ -1,0 +1,135 @@
+# Baut die iPhone-App. Start von Hand: Actions > TestFlight > Run workflow.
+# Export und Regelprüfung laufen auf Linux, nur der Xcode-Teil auf dem zehnmal so teuren Mac.
+name: TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Zu TestFlight hochladen (aus = nur prüfen, ob der Build klappt)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency: testflight
+
+env:
+  GODOT: 4.8-stable
+  TEMPLATES: 4.8.stable
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Godot laden
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/$GODOT
+          mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
+          for f in SHA512-SUMS.txt "Godot_v${GODOT}_linux.x86_64.zip" "Godot_v${GODOT}_export_templates.tpz"; do curl -fsSLO "$base/$f"; done
+          sha512sum --check --ignore-missing --strict SHA512-SUMS.txt
+          unzip -q "Godot_v${GODOT}_linux.x86_64.zip"
+          target="$HOME/.local/share/godot/export_templates/$TEMPLATES"
+          mkdir -p "$target"
+          unzip -qj "Godot_v${GODOT}_export_templates.tpz" templates/ios.zip templates/version.txt -d "$target"
+          test "$(cat "$target/version.txt")" = "$TEMPLATES"
+          echo "GD=$PWD/Godot_v${GODOT}_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Bilder einlesen
+        run: |
+          "$GD" --headless --path godot --import
+          "$GD" --headless --path godot --import
+          grep -q '&"Menu"' godot/.godot/global_script_class_cache.cfg
+
+      - name: Regeln prüfen
+        run: |
+          "$GD" --headless --path godot --script res://test/parity.gd | tee "$RUNNER_TEMP/parity.log"
+          grep -q " 0 Läufe mit Fehler" "$RUNNER_TEMP/parity.log"
+
+      - name: Xcode-Projekt erzeugen
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          RUN: ${{ github.run_number }}
+        run: |
+          BUILD=$((RUN + 10)) # muss über der letzten Buildnummer bei TestFlight liegen
+          sed -i "s/^application\/version=.*/application\/version=\"$BUILD\"/" godot/export_presets.cfg
+          # Dieselben Nummern stehen im Spiel unter „Info & Lizenzen“
+          version=$(sed -n 's/^application\/short_version="\(.*\)"/\1/p' godot/export_presets.cfg)
+          sed -i "s/^config\/version=.*/config\/version=\"$version\"/; s/^config\/build=.*/config\/build=$BUILD/" godot/project.godot
+          grep -q "^config/version=\"[0-9]" godot/project.godot && grep -q "^config/build=$BUILD$" godot/project.godot
+          if [ -n "$TEAM" ]; then sed -i "s/^application\/app_store_team_id=.*/application\/app_store_team_id=\"$TEAM\"/" godot/export_presets.cfg; fi
+          mkdir -p "$RUNNER_TEMP/ios"
+          "$GD" --headless --path godot --export-release iPhone "$RUNNER_TEMP/ios/SiliconNebula.ipa"
+          test -d "$RUNNER_TEMP/ios/SiliconNebula.xcodeproj"
+          # Die Vorlage von Godot meldet die App als englisch, das Spiel ist deutsch
+          cd "$RUNNER_TEMP/ios"
+          project=SiliconNebula.xcodeproj/project.pbxproj
+          sed -i -E 's/developmentRegion = en;/developmentRegion = de;/; s/^([[:space:]]*)en,$/\1de,/; s/name = en; path = en\.lproj/name = de; path = de.lproj/' "$project"
+          plist=$(find . -name "*-Info.plist" -not -path "*.xcframework/*")
+          sed -i '/<key>CFBundleDevelopmentRegion<\/key>/{n;s/>en</>de</}' "$plist"
+          mv "$(dirname "$plist")/en.lproj" "$(dirname "$plist")/de.lproj"
+          grep -q "developmentRegion = de;" "$project" && grep -q "path = de.lproj" "$project"
+          grep -A1 CFBundleDevelopmentRegion "$plist" | grep -q ">de<"
+          cat "$GITHUB_WORKSPACE/godot/app/calm.cpp" >> "$(find . -name dummy.cpp)"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/ios.tgz" ios
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xcode-projekt
+          path: ${{ runner.temp }}/ios.tgz
+          retention-days: 1
+
+  build:
+    needs: export
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: xcode-projekt
+
+      - name: App bauen
+        run: |
+          tar -xzf ios.tgz
+          xcodebuild -version
+          xcodebuild archive -quiet -project ios/SiliconNebula.xcodeproj -scheme SiliconNebula -configuration Release \
+            -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/SiliconNebula.xcarchive" CODE_SIGNING_ALLOWED=NO
+          app=$(ls -d "$RUNNER_TEMP/SiliconNebula.xcarchive/Products/Applications/"*.app)
+          test "$(plutil -extract CFBundleDevelopmentRegion raw "$app/Info.plist")" = de && test -d "$app/de.lproj"
+          strings "$app/SiliconNebula" | grep REDUCE_MOTION > /dev/null
+          # Ohne Startbild und Szenen startet eine mit dem iOS-27-SDK gebaute App nicht
+          plutil -p "$app/Info.plist" | grep -E "DTSDKName|UILaunchStoryboardName|UIApplicationSceneManifest"
+          plutil -extract UIApplicationSceneManifest xml1 -o /dev/null "$app/Info.plist" && plutil -extract UILaunchStoryboardName raw "$app/Info.plist"
+          du -sh "$RUNNER_TEMP/SiliconNebula.xcarchive/Products/Applications/"*
+
+      - name: Signieren und zu TestFlight hochladen
+        if: inputs.upload
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          for name in TEAM KEY ISSUER P8; do
+            if [ -z "${!name}" ]; then echo "::error::Es fehlen Schlüssel in den GitHub-Secrets, siehe README.md (TestFlight)."; exit 1; fi
+          done
+          trap 'rm -f "$RUNNER_TEMP/key.p8"' EXIT
+          (umask 077 && printf '%s\n' "$P8" > "$RUNNER_TEMP/key.p8")
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>method</key><string>app-store-connect</string>
+          <key>destination</key><string>upload</string>
+          <key>signingStyle</key><string>automatic</string>
+          <key>teamID</key><string>$TEAM</string>
+          <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/SiliconNebula.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/out" -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/key.p8" -authenticationKeyID "$KEY" -authenticationKeyIssuerID "$ISSUER"

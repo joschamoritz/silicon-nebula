@@ -1,0 +1,201 @@
+class_name Sound
+extends Node
+## Musik und Klänge.
+## Alle Musikspuren laufen ständig gemeinsam; mit dem Tempo der Scheibe werden sie auf dem Raster auf- und zugeblendet.
+
+const LANES := 6               ## so viele Effekte gleichzeitig
+const EARLY := 0.03            ## s: Spuren so weit vor dem Raster öffnen, damit ihr erster Ton ganz zu hören ist
+## Rang (Wichtiges verdrängt Unwichtiges) und Mindestabstand gleicher Klänge in s
+const FX := {
+	"capsule": [1, 0.04], "extra": [3, 0.2], "jump": [2, 0.1], "land": [2, 0.08], "bump": [0, 0.07], "boost": [2, 0.15],
+	"belt": [0, 0.4], "magnet": [0, 0.35], "crack": [0, 0.05], "drop": [0, 0.05], "piston": [1, 0.08], "shove": [2, 0.2],
+	"crush": [5, 0.3], "charge": [3, 0.2], "gate": [2, 0.12], "check": [3, 0.3], "shot": [2, 0.12], "fall": [5, 0.3],
+	"deny": [1, 0.2], "shotdown": [5, 0.3], "won": [6, 1.0], "poweroff": [6, 1.0], "over": [6, 1.0],
+}
+## Musik kurz zurücknehmen: Zeitpunkt in s, Ziel, Zeitkonstante
+const DIP := {
+	"crush": [[0, 0.4, 0.015], [0.5, 1, 0.25]], "fall": [[0, 0.45, 0.015], [0.8, 1, 0.25]],
+	"shotdown": [[0, 0.4, 0.015], [0.6, 1, 0.25]], "won": [[0, 0.35, 0.015], [1.9, 1, 0.25]], "over": [[0, 0.3, 0.015], [1.9, 1, 0.25]],
+	"poweroff": [[0, 0.4, 0.1], [0.95, 0, 0.35], [3.9, 1, 0.6]],
+}
+
+var on := {"sound": true, "music": true}
+var layers := {}               ## Spur -> spielt gerade
+var _data: Dictionary
+var _tracks := {}              ## Spur -> AudioStreamPlayer
+var _level := {}               ## Spur -> Lautstärke 0 bis 1
+var _lanes: Array[Dictionary] = []
+var _files := {}
+var _last := {}
+var _time := 0.0
+var _dips: Array = []
+var _dip := [1.0, 0.25]
+var _duck := 1.0
+var _music := 1.0
+var _bright := 0.0
+var _grid := -1
+var _combo := 0
+var _combo_at := -9.0
+
+
+func _ready() -> void:
+	_guard()
+	_data = JSON.parse_string(FileAccess.get_file_as_string("res://data/sound.json"))
+	for k in _data.tracks:
+		var p := AudioStreamPlayer.new()
+		p.stream = load("res://sound/%s.ogg" % k)
+		p.stream.loop = true
+		p.volume_linear = 0
+		add_child(p)
+		_tracks[k] = p
+		_level[k] = 0.0
+	for k in _data.layers:
+		layers[k] = false
+	for k in _data.fx:
+		_files[k] = load("res://sound/%s.ogg" % k)
+	for i in LANES:
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		_lanes.append({"player": p, "rank": -1, "at": 0.0})
+
+
+## Begrenzer am Ausgang (test/sound.gd nimmt den fertigen Klang auf)
+func _guard() -> void:
+	if AudioServer.get_bus_effect_count(0):
+		return
+	var press := AudioEffectCompressor.new()
+	press.threshold = -9
+	press.ratio = 14
+	press.attack_us = 2000
+	press.release_ms = 180
+	press.gain = 3.8
+	AudioServer.add_bus_effect(0, press)
+	var roof := AudioEffectHardLimiter.new()
+	roof.ceiling_db = -0.5
+	AudioServer.add_bus_effect(0, roof)
+
+
+## Beginnt mit der ersten Berührung, wenn die Karte steckt
+func start() -> void:
+	if _tracks.calm.playing:
+		return
+	_music = 1.0 if on.music else 0.0
+	AudioServer.lock()         # Alle Spuren müssen im selben Augenblick beginnen
+	for k in _tracks:
+		_tracks[k].play()
+	AudioServer.unlock()
+
+
+func set_option(key: String, state: bool) -> void:
+	on[key] = state
+	if key == "sound" and not state:
+		for l in _lanes:
+			l.player.stop()
+
+
+## Zeit in der Musik in Sekunden
+func position() -> float:
+	return _tracks.lead.get_playback_position() + AudioServer.get_time_since_last_mix()
+
+
+## tempo: 0 (steht) bis 1 (gleitet schnell); in jedem Bild aufrufen
+func update(dt: float, tempo: float) -> void:
+	_time += dt
+	if not _tracks.calm.playing:
+		return
+	var ahead := int((position() + EARLY) / _data.step / 8)
+	if ahead != _grid:
+		_grid = ahead
+		_arrange(tempo, ahead)
+	while _dips and _dips[0][0] <= _time:
+		_dip = _dips.pop_front().slice(1)
+	_duck = _near(_duck, _dip[0], dt, _dip[1])
+	_music = _near(_music, 1.0 if on.music else 0.0, dt, 0.03)
+	_bright = _near(_bright, tempo, dt, 0.25)
+	for k in _tracks:
+		var goal := 1.0
+		var tau := 0.25
+		match k:
+			"calm": goal = 1 - _bright; tau = 0.02
+			"fast": goal = _bright; tau = 0.02
+			"pulse": goal = 0.5 if layers.drums else 1.0; tau = 0.1
+			_: goal = 1.0 if layers[k] else 0.0; tau = 0.008 if layers[k] else 0.22
+		_level[k] = _near(_level[k], goal, dt, tau)
+		var loud: float = _level[k] * _duck * _music * _data.tracks[k].gain
+		_tracks[k].volume_linear = loud if loud > 0.0005 else 0.0
+
+
+## Spuren wechseln nur auf dem Raster: alle halben Takte, die Melodie nur zum Taktbeginn
+func _arrange(tempo: float, eighth: int) -> void:
+	for k in _data.layers:
+		var l: Dictionary = _data.layers[k]
+		if not layers[k] and tempo >= l.from and eighth % int(l.grid / 8) == 0:
+			layers[k] = true
+		elif layers[k] and tempo < l.from - _data.hysteresis:
+			layers[k] = false
+
+
+func play(e: Dictionary) -> void:
+	if not FX.has(e.type):
+		return
+	var rank: int = FX[e.type][0]
+	if _time - _last.get(e.type, -9.0) < FX[e.type][1]:
+		return
+	var file: String = e.type
+	var loud := 1.0
+	var pitch := 1.0
+	match e.type:
+		"capsule":             # kleine Glocke im laufenden Akkord; mehrere hintereinander steigen auf
+			_combo = mini(_combo + 1, 7) if _time - _combo_at < 1.2 else 0
+			_combo_at = _time
+			var chords: Array = _data.chords
+			var chord: Array = chords[int(position() / _data.step / 16) % chords.size()]
+			file += str(int(chord[_combo % 4]) + 12 * (_combo >> 2))
+		"bump":                # je härter, desto lauter und heller
+			var f := clampf(e.get("force", 0.0) / 10, 0, 1)
+			loud = (0.1 + 0.32 * f) / 0.42
+			pitch = (0.8 + 0.35 * f + randf_range(-0.05, 0.05)) / 1.15
+		"deny":
+			loud = 0.5 + 0.5 * clampf(e.get("force", 0.0) / 10, 0, 1)
+		"shot":
+			loud = 1 - 0.85 * clampf(e.get("far", 0.0), 0, 1)
+		"magnet":
+			file += e.kind
+		"piston":
+			file += e.phase
+		"charge", "gate":
+			file += "green" if e.color == "green" else "pink"
+	if DIP.has(e.type):
+		_dips = DIP[e.type].map(func(d): return [_time + d[0], float(d[1]), d[2]])
+	if on.sound and _sing(file, loud, pitch, rank):
+		_last[e.type] = _time
+
+
+## Tastenton des Menüs
+func click(freq: float, loud: float) -> void:
+	start()
+	if on.sound:
+		_sing("click%d" % int(freq), loud, 1.0, 1)
+
+
+func _sing(file: String, loud: float, pitch: float, rank: int) -> bool:
+	var best := {}
+	for l in _lanes:
+		if not l.player.playing:
+			best = l
+			break
+		if not best or l.rank < best.rank or (l.rank == best.rank and l.at < best.at):
+			best = l
+	if best.player.playing and best.rank > rank:
+		return false
+	best.rank = rank
+	best.at = _time
+	best.player.stream = _files[file]
+	best.player.volume_linear = loud * _data.fx[file]
+	best.player.pitch_scale = pitch
+	best.player.play()
+	return true
+
+
+static func _near(a: float, b: float, dt: float, tau: float) -> float:
+	return b + (a - b) * exp(-dt / tau)

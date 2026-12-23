@@ -1,0 +1,27 @@
+Silicon Nebula
+Copyright (c) 2026 Joscha Moritz Fresmann. Alle Rechte vorbehalten.
+
+Code, Grafik, Musik, Klänge, Level und Texte dieses Projekts sind
+urheberrechtlich geschützt. Ohne vorherige schriftliche Erlaubnis dürfen sie
+nicht vervielfältigt, verändert, verbreitet oder in anderen Werken verwendet
+werden. Gesetzlich erlaubte Nutzungen und die Rechte, die die
+Nutzungsbedingungen von GitHub einräumen (Ansehen und Forken auf GitHub),
+bleiben unberührt.
+
+All rights reserved. No permission is granted to copy, modify, distribute or
+reuse any part of this project without prior written consent, except as
+permitted by law or by the GitHub Terms of Service.
+
+
+Bestandteile Dritter
+--------------------
+Davon ausgenommen sind Bestandteile Dritter. Für sie gelten deren Lizenzen:
+
+- Schrift Sora, Copyright 2019 The Sora Project Authors,
+  SIL Open Font License 1.1, Wortlaut in godot/font/OFL.txt
+- Godot Engine, Copyright (c) 2014-present Godot Engine contributors,
+  Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur, MIT-Lizenz,
+  https://godotengine.org/license
+  Godot liegt nicht in diesem Repo, ist aber Teil der fertigen App. Die
+  Lizenztexte von Godot und seinen Bestandteilen stehen in der App unter
+  "Info & Lizenzen".

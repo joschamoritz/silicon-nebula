@@ -1,0 +1,10 @@
+# Godot-Programm und erzeugte Dateien
+/werkzeug/
+/build/
+.godot/
+
+# Schlüssel gehören nur in die GitHub-Secrets
+*.p8
+*.p12
+*.mobileprovision
+.env
