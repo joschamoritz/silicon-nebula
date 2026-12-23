@@ -135,7 +135,7 @@ func _draw_pads() -> void:
 	for k in pads:
 		if _near(k.y):
 			_v.layers.pad.put(k.x, k.y, 1.0, 1.0)
-			_v.layers["two" if k.color == "pink" else "one"].put(k.x, k.y, 1.0, 1.0, 0.0, TONE[k.color], _v.pulse())
+			_v.layers["two" if k.color == "pink" else "one"].put(k.x, k.y, 1.0, 1.0, 0.0, TONE[k.color], _v.GLOW)
 
 
 func _draw_gates(dt: float) -> void:
@@ -144,7 +144,7 @@ func _draw_gates(dt: float) -> void:
 		k.hit = maxf(0.0, k.hit - dt * 2.2)
 		_beams[i].visible = _near(k.y)
 		if _near(k.y):
-			_beams[i].shader.set_shader_parameter("hit", k.hit * 0.8)
+			_beams[i].shader.set_shader_parameter("hit", k.hit * 0.3)
 			_beams[i].shader.set_shader_parameter("t", _v.t)
 			_v.layers.post.put(k.x0, k.y, 0.56, 0.56)
 			_v.layers.post.put(k.x1, k.y, 0.56, 0.56)

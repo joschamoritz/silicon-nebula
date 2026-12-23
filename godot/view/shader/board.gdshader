@@ -37,7 +37,7 @@ float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); 
       float up = dot(n.xy, normalize(vec2(-.5,.86)));
       // Studiolicht: weiches Fenster oben links und ein breiter Glanz, der mit der Kamera wandert
       float sweep = ss(1.,0.,abs(fract((vP.x*.55 + vP.y - eye.y*.35)*.075)-.5)*3.2);
-      col += s.a*vec3(.92,.96,1.)*(.55*ss(.30,.62,up)*ss(1.,.72,up)) + s.a*c.rgb*sweep*.55 + s.a*vec3(.016)*sweep;
+      col += s.a*vec3(.92,.96,1.)*(.20*ss(.30,.62,up)*ss(1.,.72,up)) + s.a*c.rgb*sweep*.30 + s.a*vec3(.016)*sweep;
       vec3 glow = vec3(0.);
       for(int i=0;i<9;i++){
         vec3 l = vec3(lp[i].xy - vP, .5); float fall = max(0., 1.-length(l.xy)/lp[i].z); fall *= fall;
@@ -55,6 +55,9 @@ float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); 
         vec3 deep = vec3(.006,.008,.011) + below(q, 1.6)*.8 + below(q*1.35 - eye*.12 + 9., 2.6)*.35;
         col = mix(deep, col, c.a);
       }
+      // Weiche Obergrenze: alle Kanäle mit demselben Faktor, damit Gold nicht ins Zitronengelb kippt
+      float top = max(col.r, max(col.g, col.b));
+      if(top > .60) col *= (.60 + .36*(1. - exp((.60 - top)/.36)))/top;
       vec2 v = (vP - eye)/vec2(4.70, tall);
       col *= 1. - .30*ss(.6,1.4,length(v));
       COLOR = vec4(col, 1.);

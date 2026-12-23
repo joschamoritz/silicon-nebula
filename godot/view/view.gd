@@ -9,6 +9,7 @@ const BEAMS := 3
 const CELL := Color("ffb02e")
 const GOLD := Color("d8a63a")
 const BONE := Color("f4f5f3")
+const GLOW := 0.7                 ## ruhiges Licht der Ladefelder und des Ziels
 const GROOVE := Color("3b3a37")   ## leere Laderille
 ## Kleiner Abschluss, Zeiten in Sekunden
 const DOCK := 0.22
@@ -144,10 +145,6 @@ func common(m: ShaderMaterial) -> void:
 	m.set_shader_parameter("eye", Vector2(_eye.x, -_eye.y))
 	m.set_shader_parameter("tall", tall)
 	m.set_shader_parameter("t", t)
-
-
-func pulse() -> float:
-	return 0.9 if Kit.calm else 0.82 + 0.18 * sin(t * 3.0)
 
 
 func event(e: Dictionary) -> void:
@@ -352,7 +349,7 @@ func _draw_spring(x: float, y: float) -> void:
 	var up := 0.035 + lift * 0.18
 	layers.blade_shade.put(x + up, mid + up * 1.25, wide, tall)
 	layers.blade.put(x, mid, wide, tall, 0.0, Color.WHITE, 0.94 + lift * 0.4)
-	layers.blade_light.put(x, mid, wide, tall, 0.0, CELL, maxf(0.8 if Kit.calm else 0.62 + 0.38 * sin(t * 5.0 - absf(x) * 0.7), lift * 1.6))
+	layers.blade_light.put(x, mid, wide, tall, 0.0, CELL, maxf(0.8, lift * 1.6))
 
 
 ## Fassung am Ziel. Nach dem Ziel greifen vier Backen, drei Kontaktringe und die Leuchte des Levels gehen an.
@@ -360,7 +357,7 @@ func _draw_goal(done: float) -> void:
 	var at := Vector2(g.exit_x, g.exit_y)
 	layers.socket.put(at.x, at.y, 2.3, 2.3)
 	var pins := _ramp(PINS[0], PINS[2], done)
-	layers.beacon.put(at.x, at.y, 1.7, 1.7, 0.0, CELL, (0.25 + pulse() * 0.4) * (1.0 - pins) + 0.6 * pins)
+	layers.beacon.put(at.x, at.y, 1.7, 1.7, 0.0, CELL, (0.25 + GLOW * 0.4) * (1.0 - pins) + 0.6 * pins)
 	layers.jaw.z_index = 145 if done > DOCK else 45     # erst über der Scheibe, wenn sie sitzt
 	var reach := 0.68 - 0.235 * (float(done >= GRIP[1]) if Kit.calm else pow(_ramp(GRIP[0], GRIP[1], done), 2.0))
 	for i in 4:
@@ -403,7 +400,7 @@ func _light(pos: Vector2, glow: float) -> void:
 	for s in g.bullets:
 		near.append({"x": s.x, "y": s.y, "r": 1.5, "k": 0.8, "c": Machines.SHOT})
 	for k in machines.pads:
-		near.append({"x": k.x, "y": k.y, "r": 1.6, "k": 0.6 * pulse(), "c": Machines.TONE[k.color]})
+		near.append({"x": k.x, "y": k.y, "r": 1.6, "k": 0.6 * GLOW, "c": Machines.TONE[k.color]})
 	for k in machines.coils:
 		near.append({"x": k.x, "y": k.y, "r": 1.9, "k": 0.10 + k.on * 0.3, "c": k.tone})
 	for c in g.capsules:
@@ -428,7 +425,7 @@ func _light(pos: Vector2, glow: float) -> void:
 	var bc := PackedVector3Array()
 	for i in BEAMS:
 		var k: Dictionary = gates[i] if i < gates.size() else {}
-		bp.append(Vector2(-k.y, 0.75 + k.hit) if k else Vector2.ZERO)
+		bp.append(Vector2(-k.y, 0.22 + k.hit * 0.2) if k else Vector2.ZERO)
 		bc.append(Vector3(k.tone.r, k.tone.g, k.tone.b) if k else Vector3.ZERO)
 	for m in _chunks:
 		m.set_shader_parameter("bp", bp)
