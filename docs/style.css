@@ -113,3 +113,7 @@ h1 + .schild + .mulde { margin-top: 2.25rem; }
   .bahn > section::before, .bahn > section::after, .start .schild::before { content: none; }
   .stand { margin-left: 0; }
 }
+
+/* Sprachwechsel am Seitenende */
+.sprache { margin: 2.25rem 0 0; }
+.start .sprache { margin-top: .5rem; }
