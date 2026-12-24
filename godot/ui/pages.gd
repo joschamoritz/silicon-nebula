@@ -2,6 +2,7 @@ class_name Pages
 extends RefCounted
 ## Die Seiten des Platinenmenüs: Lage der Teile, Leitungen und Tasten.
 ## Jede Seite liefert main (Taste, die der Lüfter auslöst), head (Name der Seite, sichtbar nur mit title), wires, low (unter dem Strom), high (darüber), items und texts.
+## said: gezeichnete Angaben als [Text, Lage] für Bildschirmleser, siehe Voice
 
 const DR := 56.0
 const ML := 7.0                ## Rand, an dem die Anschlüsse zu den Nachbarseiten laufen
@@ -256,6 +257,12 @@ func draw_goals(g: Array) -> void:
 func goal_texts(g: Array) -> void:
 	for q in g:
 		k.row(Words.t(q.t), q.x, q.y + 24 * q.k + 3, 14.4, 12, 600 if q.on else 400, Kit.PRINT if q.on else Kit.MATT, 0.5)
+
+
+## Nummer, Name und erreichte Ziele eines Levels als Text
+func spell(n: int) -> String:
+	var l: Dictionary = levels[n - 1]
+	return ", ".join(["%d %s" % [n, l.name]] + range(3).filter(func(i): return l.stars[i]).map(func(i): return Words.t(STAR[i])))
 
 
 ## Der Prozessor zeigt Nummer, Name, Sterne und Plan eines Levels
@@ -926,7 +933,9 @@ func _panel(q: Dictionary) -> Dictionary:
 	var back: bool = q.get("back", false)
 	var mid: Dictionary = q.get("mid", {})
 	var out := {
-		"ball": mid.get("ball", {}), "main": q.main, "title": true, "head": q.head, "items": f.items + ([mid.item] if mid else []),
+		"ball": mid.get("ball", {}), "main": q.main, "title": true, "head": q.head,
+		"said": [["%s %s" % [Words.t(q.name), big if big else number(q.to)], Rect2(cx, cy, cw, ch - foot)]] + range(cols.size()).map(func(i): return ["%s %s" % [Words.t(cols[i][1]), cols[i][0]], Rect2(ix + sw * i, sy, sw, 36)]),
+		"items": f.items + ([mid.item] if mid else []),
 		"wires": [{"id": q.main, "p": [V(vw / 2 - 7, DY - DR + 4), V(vw / 2 - 7, lu), V(12, lu), V(12, lo), V(vw - 12, lo), V(vw - 12, lu), V(vw / 2 + 7, lu), V(vw / 2 + 7, DY - DR + 4)]}] + f.wires,
 		"low": func():
 			f.low.call()
@@ -1089,7 +1098,7 @@ func _halt() -> Dictionary:
 		if w.get("quiet"):
 			w.p[1] = V(vw / 2, b - 6)
 	return {
-		"ball": mid.get("ball", {}), "main": "play", "head": ["Pause", ""], "wires": t.wires + [from_pad("set")], "items": t.items + [settings_button()],
+		"ball": mid.get("ball", {}), "main": "play", "head": ["Pause", ""], "said": [[spell(level), Rect2(16, ct, vw - 32, ch)]], "wires": t.wires + [from_pad("set")], "items": t.items + [settings_button()],
 		"low": func():
 			rail(22, vw - 172, true)
 			if gap > 60:
@@ -1158,7 +1167,11 @@ func _end() -> Dictionary:
 		if w.get("quiet"):
 			w.p[1] = V(vw / 2, cy + ch - 6)
 	var l: Dictionary = levels[level - 1]
+	var line := Words.t("%s geschafft", [l.name]) if r.won else Words.t("Verbindung getrennt")
+	var lost := Words.t("%s Scheiben verloren" if r.lost > 1 else "%s Scheibe verloren", [r.lost]) if r.lost else Words.t("keine Scheibe verloren")
 	return {
+		"said": [[line, Rect2(16, cy, vw - 32, 40)]] + g.filter(func(a): return a.on).map(func(a): return [Words.t(a.t), Rect2(a.x - 50, a.y - 24 * q, 100, 48 * q + 18)])
+			+ [["%s %d / %d" % [Words.t("Zellen"), r.cells, l.cells], Rect2(16, cy + 40, (vw - 32) / 2, ch - 40)], [lost, Rect2(vw / 2, cy + 40, (vw - 32) / 2, ch - 40)]],
 		"main": "next" if on else "levels" if gone else "again",
 		"title": gone, "head": ["Der Computer ist aus", "Alle 16 Level geschafft"] if gone else ["", ""],
 		"wires": t.wires + [from_disc("levels")], "items": t.items,
@@ -1205,13 +1218,13 @@ func _end() -> Dictionary:
 				_knob(vw / 2, t.y, 24 if small() else 27)
 			goal_texts(g)
 			if not gone:
-				k.row(Words.t("%s geschafft", [l.name]) if r.won else Words.t("Verbindung getrennt"), 42, cy + 15, 19.2, 16, 600, Kit.PRINT, 0, -0.02)
+				k.row(line, 42, cy + 15, 19.2, 16, 600, Kit.PRINT, 0, -0.02)
 			var fs := 31.0 if small() else 38.0
 			var by := my - (24 if ch < 100 else 28)
 			k.row(str(int(r.cells)), 42, by, fs, fs, 700, Kit.PRINT, 0, -0.05)
 			k.ink(" / %d" % l.cells, 42 + k.wide(str(int(r.cells)), fs, 700, -0.05), by + fs * 0.84, 19, 600, Kit.MATT, 0, -0.02)
 			k.row(Words.t("Zellen"), 43, my + 12, 17.5, 13, 400, Kit.MATT)
-			k.row(Words.t("%s Scheiben verloren" if r.lost > 1 else "%s Scheibe verloren", [r.lost]) if r.lost else Words.t("keine Scheibe verloren"), vw - 36, my + 12, 17.5, 13, 400, Kit.MATT, 1.0)}
+			k.row(lost, vw - 36, my + 12, 17.5, 13, 400, Kit.MATT, 1.0)}
 
 
 # ---------------------------------------------------------------- Info: Typenschild, drei Lizenzbausteine an einer Leitung, unten zwei Links nach draußen
@@ -1252,6 +1265,7 @@ func _info() -> Dictionary:
 	var xl := 16 + lw / 2
 	var xr := vw - xl
 	var pad := 0.64 if xs else 0.8
+	var version := Words.t("Version %s (%s)", [ProjectSettings.get_setting("application/config/version"), ProjectSettings.get_setting("application/config/build")])
 	var wires := [from_left([V(ML, ct + hc / 2), V(20, ct + hc / 2)])]
 	var items := []
 	var rows := [["godot", "Godot Engine", "MIT-Lizenz"], ["parts", "Drittkomponenten", Words.t("%s Einträge", [Licenses.parts().size()])], ["sora", "Schrift Sora", "SIL Open Font License 1.1"]]
@@ -1266,7 +1280,7 @@ func _info() -> Dictionary:
 		items.append(btn(q[0], q[2] - lw / 2, ly - lh / 2, lw, lh, [], [tx(q[1], "Im Browser", 14, lh / 2 - (18 if sm else 20), lw - 20, 0, true)]))
 		items.append(pin(q[0], V(q[2], DY)))
 	return {
-		"main": "back", "head": ["Info & Lizenzen", ""], "wires": wires, "items": items,
+		"main": "back", "head": ["Info & Lizenzen", ""], "said": [["Silicon Nebula, " + version, Rect2(16, ct, vw - 32, hc)]], "wires": wires, "items": items,
 		"low": func():
 			rail(2, vw - 22)
 			corners()
@@ -1290,7 +1304,6 @@ func _info() -> Dictionary:
 				k.put("loch", x, DY, 0.62)
 			var fs := 18.0 if xs else 22.0 if sm else 26.0
 			k.row("Silicon Nebula", 38, mid - (11 if xs else 25 if sm else 30), fs * 1.1, fs, 700, Kit.PRINT, 0, -0.035)
-			var version := Words.t("Version %s (%s)", [ProjectSettings.get_setting("application/config/version"), ProjectSettings.get_setting("application/config/build")])
 			if xs:
 				k.row(version, vw - 36, mid - 9, 18, 13, 400, Kit.MATT, 1.0)
 			else:

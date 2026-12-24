@@ -83,9 +83,12 @@ var _trays: Array[Array] = []
 var _eye := Vector2.ZERO
 
 
-## Der Aufdruck am Start von Level 1 nennt die gewählte Steuerung
+## Bei jedem Start und nach jeder Pause. Der Aufdruck am Start von Level 1 nennt die gewählte Steuerung
 func steer(tilt: bool) -> void:
 	_tilt = tilt
+	machines.calm()
+	if _air:
+		_air.calm()
 
 
 ## stage: zusammengesetzte Platine einer Etappe, dann zählt level nicht

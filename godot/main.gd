@@ -45,8 +45,7 @@ var _haptics: Object           ## Vibrationsmotor des iPhones; iPads haben keine
 
 
 func _ready() -> void:
-	# Godot 4.8 kennt die Einstellung auf dem iPhone nicht, dort reicht sie app/calm.cpp als Umgebungsvariable herein
-	Kit.calm = DisplayServer.accessibility_should_reduce_animation() == 1 or OS.get_environment("REDUCE_MOTION") == "1"
+	_read_calm()
 	Words.english = (language if language else OS.get_locale_language()) != "de"
 	Slabs.english = Words.english
 	RenderingServer.set_default_clear_color(Color("08090b"))
@@ -83,6 +82,11 @@ func _ready() -> void:
 	menu.clicked.connect(sound.click)
 	menu.ticked.connect(_buzz.bind(0.0))
 	hud.paused.connect(menu.pause)
+
+
+## Godot 4.8 kennt die Einstellung auf dem iPhone nicht, dort reicht sie app/calm.cpp als Umgebungsvariable herein
+func _read_calm() -> void:
+	Kit.calm = DisplayServer.accessibility_should_reduce_animation() == 1 or OS.get_environment("REDUCE_MOTION") == "1"
 
 
 func _fit_hud() -> void:
@@ -313,6 +317,7 @@ func _process(delta: float) -> void:
 	flow += (want - flow) * (1 - exp(-dt * (3.2 if want > flow else 1.5)))
 	sound.update(delta, flow, playing)
 	if not playing:
+		_read_calm()             # im Lauf bleibt es, wie es war: Wer die Einstellung ändert, kommt aus der Pause zurück
 		_load_ahead()
 		return
 	if tale:

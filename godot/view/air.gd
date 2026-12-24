@@ -113,9 +113,14 @@ func _add_fan(f: Dictionary, i: int) -> void:
 		air.shader.set_shader_parameter("abc"[n], load("res://art/extra/luftdunst%d.png" % n))
 	air.shader.set_shader_parameter("edge", ImageTexture.create_from_image(edge))
 	air.shader.set_shader_parameter("reach", Rules.F_REACH)
-	air.shader.set_shader_parameter("still", 1.0 if Kit.calm else 0.0)
 	air.hide()
 	_fans.append({"f": f, "turn": float(i), "speed": 0.0, "was": 0.0, "free": free, "air": air})
+
+
+## Reduzierte Bewegung, auch wenn sie erst in der Pause eingeschaltet wurde
+func calm() -> void:
+	for r in _fans:
+		r.air.shader.set_shader_parameter("still", 1.0 if Kit.calm else 0.0)
 
 
 static func _noise(i: float) -> float:
