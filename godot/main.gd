@@ -53,8 +53,8 @@ func _ready() -> void:
 	_levels = JSON.parse_string(FileAccess.get_file_as_string("res://data/levels.json"))
 	if OS.has_feature("mobile"):
 		get_window().content_scale_factor = DisplayServer.screen_get_scale()
-	if Engine.has_singleton("iOS") and Engine.get_singleton("iOS").supports_haptic_engine():
-		_haptics = Engine.get_singleton("iOS")
+	if Engine.has_singleton("AppleEmbedded") and Engine.get_singleton("AppleEmbedded").supports_haptic_engine():
+		_haptics = Engine.get_singleton("AppleEmbedded")
 	progress = progress if progress else Progress.new()
 	sound = Sound.new()
 	add_child(sound)
