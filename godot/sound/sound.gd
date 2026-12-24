@@ -15,7 +15,7 @@ const FX := {
 	"nudge": [0, 0.15], "seated": [3, 0.1], "unlock": [3, 0.2], "partlost": [2, 0.1], "recall": [2, 0.2],
 	"partback": [1, 0.1], "antritt": [2, 0.4], "turbo": [3, 0.4], "auslauf": [2, 0.4], "luft": [1, 0.2],
 	"funken": [2, 0.15], "schild": [3, 0.2], "schildweg": [4, 0.2], "strom": [4, 0.3], "heiss": [3, 0.2],
-	"melt": [3, 0.2],
+	"melt": [3, 0.2], "anlauf": [1, 0.3],
 }
 ## Klangbild der Musik: im Stand leise und gedämpft, mit dem Tempo laut und offen, auf der Tempostrecke noch kräftiger
 const QUIET := -7.0            ## dB im Stand
@@ -188,6 +188,10 @@ func play(e: Dictionary) -> void:
 			loud = 0.5 + 0.5 * clampf(e.get("force", 0.0) / 10, 0, 1)
 		"shot", "luft", "funken":
 			loud = 1 - 0.85 * clampf(e.get("far", 0.0), 0, 1)
+		"anlauf":              # Lüfter der neuen Scheibe: leise, tiefere Turbine
+			file = "boost"
+			loud = 0.4
+			pitch = 0.8
 		"magnet":
 			file += e.kind
 		"piston":

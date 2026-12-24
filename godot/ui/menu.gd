@@ -5,9 +5,10 @@ extends Control
 ## set_option, play(level, fresh), pause_game.
 
 signal clicked(freq: float, loud: float)       ## Tastenton
+signal ticked(ms: int, power: float)           ## feines Ticken in der Hand
 
 const CAP := {"start": "Los", "tilt": "Neigen", "finger": "Finger", "zero": "Nullpunkt setzen", "back": "Zurück", "play": "Weiter|Pause", "next": "Weiter|nächstes", "again": "Nochmal", "levels": "Level wählen",
-	"begin": "Los", "goon": "Weiter|Pause", "resume": "Weiter|Pause", "anew": "Noch einmal"}
+	"begin": "Los", "goon": "Weiter|Pause", "resume": "Weiter|Pause", "anew": "Noch einmal", "onward": "Weiter|nächstes"}
 const TRAVEL := 70.0
 const DR := Pages.DR
 
@@ -336,7 +337,10 @@ func _build(m: String) -> Page:
 		if m == "parts":
 			p.read.scroll(_parts_at)
 	if p.d.has("count"):
-		p.add_child(Counter.new(k, p.d.count[0], p.d.count[1], p.d.count[2]))
+		var drums := Counter.new(k, p.d.count[0], p.d.count[1], p.d.count[2])
+		drums.clicked.connect(clicked.emit)
+		drums.ticked.connect(ticked.emit)
+		p.add_child(drums)
 	p.over = _paint(p, _draw_over.bind(p))
 	p.over.scale = Vector2.ONE / _s
 	p.position = Vector2(_col * all.x, 0)
@@ -1037,9 +1041,9 @@ func _act(id: String) -> void:
 			show_page("levels")
 		"round":
 			show_page("round")
-		"begin", "goon", "anew", "new":
+		"begin", "goon", "onward", "anew", "new":
 			mode = "game"
-			host.play_round(id != "goon")
+			host.play_round(not id in ["goon", "onward"])
 			_board(false)
 		"resume":
 			_play(false)

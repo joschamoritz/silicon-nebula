@@ -17,6 +17,7 @@ const DOCK := 0.22
 const GRIP := [0.26, 0.44]
 const PINS := [0.52, 0.62, 0.72]
 const LAMP := 1.45
+const REV := 0.4                  ## s, so lange läuft der Lüfter nach einem Verlust wieder an
 ## Abschalten im letzten Level: Der Schalter dreht, dann geht den Teilen der Strom aus wie an den anderen Zielen, nur langsamer, zuletzt dem Kern
 const OFF_DOCK := 0.35
 const OFF_TURN := 0.55
@@ -60,6 +61,7 @@ var _gone := 0.0
 var _spin := 0.0
 var _turn := 0.5               # Drehung in rad/s; das Tempo zeigt vor allem der Wischer, sonst flimmern die Flügel
 var _blur := 0.0               # Anteil des Wischers, 0 = einzelne Flügel
+var _wake := 9.0               # Zeit seit dem Einsetzen einer neuen Scheibe
 var _kick := {}
 var _arrive := {}
 var _seat := {}
@@ -255,6 +257,12 @@ func event(e: Dictionary) -> void:
 			_shake = 0.25
 			flare(1.0, Machines.SHOT)
 		"praise": _praise.light(e.y)
+		"respawn":
+			if not Kit.calm:
+				_wake = 0.0
+				_turn = 0.0
+				_blur = 0.0
+				cues.append({"type": "anlauf"})
 		"won": _seat = {"x": g.x, "y": g.y, "t": 0.0}
 
 
@@ -268,6 +276,9 @@ func draw_frame(dt: float) -> void:
 		var before: float = _seat.t
 		_seat.t += dt
 		done = _seat.t
+		for c in [["switch", OFF_CLICK]] if last else [["grip", GRIP[1]], ["lamp", LAMP if _lamps.y else INF]]:
+			if before < c[1] and done >= c[1]:
+				cues.append({"type": c[0]})
 		pos = Vector2(_seat.x, _seat.y).lerp(Vector2(g.exit_x, g.exit_y), 1.0 if Kit.calm else _ramp(0.0, OFF_DOCK if last else DOCK, done))
 		speed = 0.0
 		var click := OFF_CLICK if last else float(GRIP[1])
@@ -425,7 +436,12 @@ func _draw_disc(dt: float, pos: Vector2, speed: float, off: float, slow: float) 
 	if not Kit.calm:
 		_turn = lerpf(_turn, 0.5 + 1.6 * (1.0 - exp(-speed / 3.0)), 1.0 - exp(-4.0 * dt))
 		_blur = lerpf(_blur, smoothstep(1.0, 5.5, speed) * power, 1.0 - exp(-6.0 * dt))
-	_spin -= dt * _turn * power * (1.0 - slow)
+	# Neue Scheibe: Die Flügel stehen erst, drehen hoch und laufen ruhig aus. Schwung zeigt auch hier der Wischer
+	_wake += dt
+	var up := smoothstep(0.08, REV, _wake)
+	var rev := up * exp(-maxf(0.0, _wake - REV) * 2.5)
+	var blur := maxf(_blur, 0.75 * rev * power)
+	_spin -= dt * minf(2.1, _turn + 1.6 * rev) * up * power * (1.0 - slow)
 	if charge != "":
 		_charge_tone = Machines.TONE[charge]
 	charged = lerpf(charged, 1.0 if charge != "" else 0.0, 1.0 - exp(-10.0 * dt))
@@ -445,10 +461,10 @@ func _draw_disc(dt: float, pos: Vector2, speed: float, off: float, slow: float) 
 		layers.disc_shade.put(pos.x + 0.1 + high * 0.34, pos.y + 0.14 + high * 0.42, s, s)
 		layers.under.put(pos.x, pos.y, 1.9, 1.9, 0.0, _flash_color if _flash > 0.05 else _charge_tone if charge != "" else BONE, 0.10 + charged * 0.22 + _flash * 0.35)
 	layers.disc.put(pos.x, pos.y, size, size, 0.0, Color.WHITE, dim)
-	if _blur > 0.01:
-		layers.blur.put(pos.x, pos.y, size, size, 0.0, Color(1, 1, 1, _blur), dim)
-	layers.rotor.put(pos.x, pos.y, size, size, _spin, Color(1, 1, 1, 1.0 - 0.62 * _blur), dim)
-	layers.shine.put(pos.x, pos.y, size, size, 0.0, Color(1, 1, 1, 1.0 - _blur), dim)
+	if blur > 0.01:
+		layers.blur.put(pos.x, pos.y, size, size, 0.0, Color(1, 1, 1, blur), dim)
+	layers.rotor.put(pos.x, pos.y, size, size, _spin, Color(1, 1, 1, 1.0 - 0.62 * blur), dim)
+	layers.shine.put(pos.x, pos.y, size, size, 0.0, Color(1, 1, 1, 1.0 - blur), dim)
 	layers.hub.put(pos.x, pos.y, size, size, 0.0, Color.WHITE, dim)
 	layers[{"pink": "ring2", "hot": "ring3"}.get(charge, "ring")].put(pos.x, pos.y, size, size, 0.0, _charge_tone if charge != "" else GROOVE, dim * power * (1.35 if charge == "hot" else 1.0))
 	if charge == "hot":

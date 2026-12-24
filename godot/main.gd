@@ -7,7 +7,8 @@ const DEAD := 0.8              ## Grad: Ruhezone
 
 ## Vibration bei Ereignissen: Dauer in ms und Stärke
 const BUZZ := {"deny": [25, 0.6], "shotdown": [80, 1.0], "crush": [80, 1.0], "shove": [25, 0.7], "land": [15, 0.5], "jump": [20, 0.6],
-	"shieldout": [50, 0.8], "seated": [40, 0.7]}
+	"shieldout": [50, 0.8], "seated": [40, 0.7], "fall": [60, 0.7],
+	"grip": [35, 0.7], "lamp": [12, 0.5], "switch": [60, 1.0]}       # Ziel: Backen greifen, Leuchte geht an, Hauptschalter rastet ein
 
 signal buzzed(ms: int, power: float)
 
@@ -80,6 +81,7 @@ func _ready() -> void:
 	ui.add_child(menu)
 	menu.setup(self)
 	menu.clicked.connect(sound.click)
+	menu.ticked.connect(_buzz.bind(0.0))
 	hud.paused.connect(menu.pause)
 
 
@@ -160,7 +162,7 @@ func play_round(fresh: bool) -> void:
 
 
 func pause_game() -> bool:
-	if not playing or tale or g.state != "play":
+	if not playing or tale or g.state in ["won", "over"]:      # auch während eine Scheibe verloren geht
 		return false
 	_stop()
 	return true
@@ -329,8 +331,7 @@ func _process(delta: float) -> void:
 		view.event(e)
 		var off: bool = e.type == "won" and view.last
 		sound.play({"type": "poweroff"} if off else {"type": "heiss"} if e.type == "charge" and e.color == "hot" else e)
-		if BUZZ.has(e.type):
-			_buzz(BUZZ[e.type][0], BUZZ[e.type][1], BUZZ[e.type][0] / 1000.0 + 0.05)
+		_feel(e.type)
 		if e.type == "won":                   # Dem Computer geht der Strom aus, die Anzeige geht mit aus
 			create_tween().tween_property(hud, "modulate:a", 0.0, 0.6).set_delay(0.95 if off else 0.45)
 	g.events.clear()
@@ -341,6 +342,7 @@ func _process(delta: float) -> void:
 	view.draw_frame(dt)
 	for e in view.cues:
 		sound.play(e)
+		_feel(e.type)
 	view.cues.clear()
 	hud.cells(g.got, g.capsules.size())
 	hud.lives(g.lives)
@@ -378,6 +380,11 @@ func _load_ahead() -> void:
 
 func _exit_tree() -> void:
 	slabs.clear()
+
+
+func _feel(what: String) -> void:
+	if BUZZ.has(what):
+		_buzz(BUZZ[what][0], BUZZ[what][1], BUZZ[what][0] / 1000.0 + 0.05)
 
 
 func _buzz(ms: int, power: float, pause: float) -> void:

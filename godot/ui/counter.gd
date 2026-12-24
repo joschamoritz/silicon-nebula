@@ -2,9 +2,13 @@ class_name Counter
 extends Node2D
 ## Zählwerk: Walzen mit Ziffern auf einer Achse, dazwischen Zahnräder. Jede Walze dreht nur vorwärts, das Zahnrad daneben läuft mit.
 
+signal clicked(freq: float, loud: float)
+signal ticked(ms: int, power: float)
+
 const TIME := 1.15             ## s, so lange dreht eine Walze
 const WAIT := 0.75             ## s bis zur letzten Stelle, jede davor beginnt etwas später
 const LATE := 0.09
+const RATTLE := 0.05           ## s: Mindestabstand im Rattern
 
 var _k: Kit
 var _r: Rect2
@@ -13,6 +17,8 @@ var _to := ""
 var _lead := 0                 ## führende Nullen
 var _t := 0.0
 var _drums: Array[Node2D] = []
+var _steps: Array[int] = []    ## je Walze die Ziffern, die schon durch sind, -1: eingerastet
+var _rattled := 0.0
 
 
 ## Maße: s Lagerbock, r Zahnrad, b Walze
@@ -39,7 +45,9 @@ func _init(k: Kit, r: Rect2, from: int, to: int) -> void:
 		_box(Rect2(x, r.position.y, m.b, r.size.y), _draw_drum.bind(i, m.b))
 		if i < n - 1:
 			_box(Rect2(x + m.b, r.position.y + r.size.y * 0.1, m.r, r.size.y * 0.8), _draw_gear.bind(i, m.r))
-	set_process(not Kit.calm and _from != _to)
+	for i in n:
+		_steps.append(0 if _from[i] != _to[i] else -1)
+	set_process(_from != _to)
 
 
 func _box(r: Rect2, what: Callable) -> void:
@@ -60,10 +68,49 @@ func _box(r: Rect2, what: Callable) -> void:
 
 func _process(delta: float) -> void:
 	_t += minf(delta, 0.05)
+	if Kit.calm:                   # Ziffern stehen sofort, dazu ein einziger Klick
+		if _t > 0.3:
+			_land(true)
+			set_process(false)
+		return
+	_listen()
 	for n in _drums:
 		n.queue_redraw()
 	if _t > WAIT + LATE * _to.length() + TIME:
 		set_process(false)
+
+
+## Ab wann steht die letzte Walze, die sich dreht
+static func done(from: int, to: int) -> float:
+	var n := places(from, to)
+	var a := str(from).pad_zeros(n)
+	var b := str(to).pad_zeros(n)
+	for i in n:
+		if a[i] != b[i]:
+			return WAIT + (n - 1 - i) * LATE + TIME
+	return 0.0
+
+
+## Leises Rattern je Ziffer, ein Klick je einrastender Walze, der letzte tiefer
+func _listen() -> void:
+	for i in _steps.size():
+		if _steps[i] < 0:
+			continue
+		if _t >= WAIT + (_to.length() - 1 - i) * LATE + TIME:
+			_steps[i] = -1
+			_land(_steps.max() < 0)
+			continue
+		var step := floori(_at(i).y + 0.5)
+		if step > _steps[i]:
+			_steps[i] = step
+			if _t - _rattled >= RATTLE:
+				_rattled = _t
+				clicked.emit(420.0, 0.05)
+
+
+func _land(last: bool) -> void:
+	clicked.emit(120.0 if last else 170.0, 0.22 if last else 0.12)
+	ticked.emit(12 if last else 8, 0.5 if last else 0.35)
 
 
 ## Stand der Walze i in Ziffern, dazu der ganze Weg

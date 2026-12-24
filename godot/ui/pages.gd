@@ -705,7 +705,7 @@ func _foot(fresh_: bool) -> Dictionary:
 func _loop(m: String) -> Dictionary:
 	match m:
 		"clear":
-			return _panel({"main": "goon", "head": [Words.t("Etappe %s geschafft", [run.stage]), "Ohne Verlust: Eine Scheibe ist zurück." if run.back else ""], "name": "Punkte gesamt",
+			return _panel({"main": "onward", "head": [Words.t("Etappe %s geschafft", [run.stage]), "Ohne Verlust: Eine Scheibe ist zurück." if run.back else ""], "name": "Punkte gesamt",
 				"from": run.points - run.won, "to": run.points, "lives": run.lives, "back": run.back, "cols": [["+" + number(run.won), "Diese Etappe"], [str(run.cells), "Zellen"]]})
 		"hold":
 			return _panel({"main": "resume", "head": ["Pause", ""], "name": "Etappe", "big": str(run.stage), "lives": run.lives, "fresh": true})
@@ -770,7 +770,6 @@ func _panel(q: Dictionary) -> Dictionary:
 				else:
 					k.put("minileer", d.x, d.y, 0.72)
 			if q.get("lamp"):
-				k.glow(_shine, V(ix + 7, ko - 1), 24)
 				k.put("zelle", ix + 7, ko - 1, 0.4)
 			k.row(Words.t(q.name), ix + (21 if q.get("lamp") else 0), ko - 10, 17.5, 13, 400, Kit.MATT)
 			if big:
@@ -785,6 +784,12 @@ func _panel(q: Dictionary) -> Dictionary:
 			f.high.call()}
 	if not big:
 		out.count = [Rect2(ix, wy, iw, wh), q.from, q.to]
+	if q.get("lamp"):                                # neuer Bestwert: leuchtet erst, wenn die letzte Walze eingerastet ist
+		out.alive = func(age: float):
+			var t := 1.0 if Kit.calm else clampf((age - Counter.done(q.from, q.to)) / 0.2, 0, 1)
+			if t > 0:
+				k.glow(_shine, V(ix + 7, ko - 1), 24 * lerpf(0.6, 1, t))
+				k.put("zelle", ix + 7, ko - 1, 0.4)
 	if back:
 		out.alive = func(age: float):
 			var t := 1.0 if Kit.calm else clampf((age - 1.9) / 0.42, 0, 1)

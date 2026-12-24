@@ -55,7 +55,8 @@ func _run() -> void:
 	_check(_main.menu.mode == "clear" and _main.menu.pages.run.stage == 1, "Tafel nach dem Ziel")
 	await _shot("ziel")
 	_check(_main.round_info().open.get("stage") == 2, "Etappe 2 wartet")
-	_main.menu.press("goon")
+	_check(Words.EN[Menu.CAP[_main.menu._page.d.main]] == "Next", "Taste nach der Etappe heißt auf Englisch Next")
+	_main.menu.press("onward")
 	await _wait(1.5)
 	g = _main.g
 	_check(_main.playing and _main.run.stage == 1 and g.rows == _main.run.rows, "Etappe 2 läuft")
@@ -66,6 +67,16 @@ func _run() -> void:
 	_main.menu.press("resume")
 	await _wait(1.2)
 	_check(_main.playing, "Weiter")
+	# App-Wechsel, während die Scheibe verloren geht
+	g._die("fall")
+	await _wait(0.1)
+	_main.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	var held := g.time
+	await _wait(1.2)
+	_check(_main.menu.mode == "hold" and not _main.playing and g.time == held and g.state != "play", "App-Wechsel im Sturz hält an")
+	_main.menu.press("resume")
+	await _wait(2.5)
+	_check(_main.playing and g.state == "play", "danach geht es mit der nächsten Scheibe weiter")
 	for i in g.lives:
 		await _fall(g)
 	await _wait(2.5)
