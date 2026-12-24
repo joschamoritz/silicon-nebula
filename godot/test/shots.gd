@@ -33,8 +33,8 @@ func _init() -> void:
 	_main = load("res://main.tscn").instantiate()
 	_main.level = _nr - 1
 	_main.bot = _next
-	_main.buzzed.connect(func(ms: int, power: float):
-		if ms < 15 or not [0.5, 0.6, 0.7, 1.0].has(power):
+	_main.buzzed.connect(func(_ms: int, _power: float):
+		if _main.g.over > 0:
 			_ticks += 1
 		else:
 			_hits += 1)

@@ -57,6 +57,7 @@ jobs:
           check 900 parity " 0 Läufe mit Fehler"
           check 300 endless " 0 Fehler"
           check 120 progress "Spielstand in Ordnung"
+          check 300 feel "Vibration in Ordnung"
 
       - name: Xcode-Projekt erzeugen
         env:

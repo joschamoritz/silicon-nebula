@@ -5,11 +5,6 @@ const STICK := 55.0            ## Weg des Fingers bis zur vollen Neigung
 const FULL := 17.5             ## Grad: volle Neigung
 const DEAD := 0.8              ## Grad: Ruhezone
 
-## Vibration bei Ereignissen: Dauer in ms und Stärke
-const BUZZ := {"deny": [25, 0.6], "shotdown": [80, 1.0], "crush": [80, 1.0], "shove": [25, 0.7], "land": [15, 0.5], "jump": [20, 0.6],
-	"shieldout": [50, 0.8], "seated": [40, 0.7], "fall": [60, 0.7],
-	"grip": [35, 0.7], "lamp": [12, 0.5], "switch": [60, 1.0]}       # Ziel: Backen greifen, Leuchte geht an, Hauptschalter rastet ein
-
 const HOLD := 0.7              ## s, so lange steht das Spiel nach „Weiter“ noch still; das Menü ist nach 0,35 s weg
 
 signal buzzed(ms: int, power: float)
@@ -45,7 +40,7 @@ var _pull := Vector2.ZERO
 var _ended := 0.0
 var _zero := Vector2.ZERO
 var _stick: Node2D
-var _quiet := 0.0              ## s bis zum nächsten Ticken an der Kante
+var _feel := Feel.new()
 var motor := false             ## das Gerät kann vibrieren; test/menu.gd gibt es hier vor
 var _hold := 0.0               ## s, bis es nach der Pause weitergeht
 var _far := false              ## mindestens ein Kontrollpunkt ist erreicht
@@ -65,6 +60,7 @@ func _ready() -> void:
 		_haptics = Engine.get_singleton("AppleEmbedded")
 	motor = motor or _haptics != null or OS.has_feature("android")
 	progress = progress if progress else Progress.new()
+	_feel.pulse.connect(_buzz)
 	sound = Sound.new()
 	add_child(sound)
 	for key in ["sound", "music"]:
@@ -90,7 +86,7 @@ func _ready() -> void:
 	ui.add_child(menu)
 	menu.setup(self)
 	menu.clicked.connect(sound.click)
-	menu.ticked.connect(_buzz.bind(0.0))
+	menu.ticked.connect(_buzz)
 	hud.paused.connect(menu.pause)
 
 
@@ -198,6 +194,7 @@ func begin() -> void:
 		view.queue_free()
 	_hold = 0.0
 	_far = false
+	_feel.clear()
 	sound.wake()
 	if run:
 		_open_stage()
@@ -369,18 +366,15 @@ func _process(delta: float) -> void:
 		view.event(e)
 		var off: bool = e.type == "won" and view.last
 		sound.play({"type": "poweroff"} if off else {"type": "heiss"} if e.type == "charge" and e.color == "hot" else e)
-		_feel(e.type)
+		_feel.event(e)
 		if e.type == "won":                   # Dem Computer geht der Strom aus, die Anzeige geht mit aus
 			create_tween().tween_property(hud, "modulate:a", 0.0, 0.6).set_delay(0.95 if off else 0.45)
 	g.events.clear()
-	_quiet -= dt
-	if g.state == "play" and g.over > 0 and _quiet <= 0:    # an der Kante: Ticken, mit dem Überhang dichter und kräftiger
-		var k := minf(1, g.over / g.tip)
-		_buzz(roundi(6 + 16 * k), 0.35 + 0.65 * k, 0.15 - 0.11 * k)
+	_feel.step(dt, minf(1, g.over / g.tip) if g.state == "play" else 0.0)
 	view.draw_frame(dt)
 	for e in view.cues:
 		sound.play(e)
-		_feel(e.type)
+		_feel.event(e)
 	view.cues.clear()
 	hud.cells(g.got, g.capsules.size())
 	hud.lives(g.lives)
@@ -422,13 +416,7 @@ func _exit_tree() -> void:
 	slabs.clear()
 
 
-func _feel(what: String) -> void:
-	if BUZZ.has(what):
-		_buzz(BUZZ[what][0], BUZZ[what][1], BUZZ[what][0] / 1000.0 + 0.05)
-
-
-func _buzz(ms: int, power: float, pause: float) -> void:
-	_quiet = pause
+func _buzz(ms: int, power: float) -> void:
 	buzzed.emit(ms, power)
 	if (_haptics or OS.has_feature("android")) and progress.get_option("buzz"):
 		Input.vibrate_handheld(ms, power)
