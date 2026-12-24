@@ -398,8 +398,9 @@ func show_page(m: String, still := false) -> void:
 	if m == "levels":
 		pages.was = pages.sel
 		pages.seen = pages.up_next() if pages.up_next() else pages.levels.size() + 1
-		if p.d.tone:
-			_ring(p, p.d.tone)
+		pages.closed = pages.finished()
+		for tone in ([p.d.tone] if p.d.tone else []) + p.d.tones:
+			_ring(p, tone)
 	if moved and not Kit.calm:
 		_arrive(p)
 	if same or still:
@@ -524,6 +525,7 @@ func _draw_flow(p: Page) -> void:
 	_draw_signals(p.sigs)
 	if p.d.has("flow"):
 		_draw_stream(p)
+		p.d.grow.call(p.age)
 	for w in p.d.wires:
 		if not p.lit.has(w.id) or p.lit[w.id] <= 0:
 			continue
@@ -585,7 +587,8 @@ func _draw_over(p: Page) -> void:
 			if a * up > 0 and not o.lock and not o.lots:
 				p.d.ring.call(mid, o.k, a * up)
 			var f := 15.0 if o.k < 0.8 else 17.0
-			k.ink(str(o.num), mid.x, mid.y + f * 0.34, f, 600 if o.lock else 700, Color("8d9092") if o.lock else Color("ffe2a0") if o.part else Color("8d9092").lerp(Color("201603"), up), 0.5)
+			var dark := clampf((p.age - o.gold_at) / 0.1, 0, 1) if o.gold_at >= 0 else 0.0     # die Zahl auf frischem Gold wird dunkel
+			k.ink(str(o.num), mid.x, mid.y + f * 0.34, f, 600 if o.lock else 700, Color("8d9092") if o.lock else Color("ffe2a0").lerp(Color("201603"), dark) if o.part else Color("8d9092").lerp(Color("201603"), up), 0.5)
 		for t in o.texts:
 			var hot: bool = o.id == _hot or o.id == _down
 			if o.id == "new" and _sure:

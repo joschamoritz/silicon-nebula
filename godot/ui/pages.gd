@@ -10,6 +10,12 @@ const WALLS := "#TtUV[]{}MWXFfRQ137982 "
 const GAP := 4                 ## Felder zwischen zwei Bahnen des Levelbilds
 const ZONES := [["Kartenrand", 1, 3], ["Signalwege", 4, 6], ["Speicher", 7, 9], ["Kühlung und Strom", 10, 13], ["Kern", 14, 16]]
 const ZONE_TONE := [294, 330, 370, 440, 494]
+## Abläufe auf der Levelseite, wenn etwas fertig wird, in Sekunden
+const FILL := 0.62             ## Gold füllt eine Lötstelle
+const REACH := 0.26            ## Strom vom letzten Level zur Endlosrunde
+const EIGHT := 0.9             ## einmal durch die Acht
+const RING := 0.85             ## Leiterbahn um eine Zone
+const PAUSE := 0.16
 
 var k: Kit
 var vw := 375.0
@@ -21,6 +27,7 @@ var sel := 1
 var level := 1
 var was := 0                   ## Level, bei dem der Strom zuletzt lag, 0: Seite noch nicht gesehen
 var seen := 0                  ## nächstes Level beim letzten Blick auf die Seite
+var closed := {}               ## was beim letzten Blick schon fertig war: full (Level), rows (Zonen), loop. Leer: Seite noch nicht gesehen
 var result := {}
 var round := {"best": 0, "far": 0, "open": {}}    ## Endlosrunde: Bestwert, weiteste Runde, wartende Runde mit stage, points, lives
 var run := {}                  ## Stand der laufenden Etappe oder Ergebnis der Runde
@@ -397,6 +404,114 @@ func fresh() -> int:
 	return n if seen > 0 and n > seen else 0
 
 
+## Fertig sind Level mit allen Errungenschaften, Zonen ohne offenes Level und nach dem letzten Level der Weg zur Endlosrunde
+func finished() -> Dictionary:
+	return {"full": levels.filter(func(l): return l.stars.all(func(on): return on)).map(func(l): return l.n), "loop": loop_open(),
+		"rows": range(ZONES.size()).filter(func(i): return range(ZONES[i][1], ZONES[i][2] + 1).all(func(n): return levels[n - 1].stars[0]))}
+
+
+## Was seit dem letzten Blick fertig wurde und wann es an der Reihe ist: Lötstellen, Endlosrunde, Zonen, dann läuft das Bauteil an
+func _newly(now: Dictionary) -> Dictionary:
+	var old: Dictionary = closed if closed else now
+	var out := {"full": now.full.filter(func(n): return not old.full.has(n)), "rows": now.rows.filter(func(i): return not old.rows.has(i)), "loop": now.loop and not old.loop and not round.open}
+	var t := 1.33 if fresh() else 0.35           # ein neu geöffnetes Level zündet zuerst
+	out.full_at = t
+	if out.full:
+		t += FILL + PAUSE
+	out.loop_at = t
+	if out.loop:
+		t += REACH + EIGHT + PAUSE
+	out.rows_at = t
+	out.part_at = t + RING - 0.06
+	return out
+
+
+## Leiterbahn um eine Zone: vom letzten Platz zum Rand, dann oben und unten herum. Unter der Hauptleitung bx taucht sie zwischen zwei Durchkontaktierungen weg
+func _loop_way(from: Vector2, y: float, h: float, bx: float) -> Dictionary:
+	var r := vw - 13.5
+	var lx := 13.5
+	var e := 3.0 if vw < 350 else 9.0            # auf schmalen Bildschirmen schnitte eine größere Ecke den Namen an
+	var out := {"stub": [from, V(r, y)], "right": [], "left": [], "vias": []}
+	for side in [-1, 1]:
+		var q: float = y + side * (h / 2 - 1)
+		out.right.append([V(r, y), V(r, q - side * 9), V(r - 9, q), V(bx + 7, q)])
+		out.left.append([V(bx - 7, q), V(lx + e, q), V(lx, q - side * e), V(lx, y)])
+		out.vias.append_array([V(bx + 7, q), V(bx - 7, q)])
+	return out
+
+
+## u: Anteil des Wegs, der schon liegt
+func _strip(q: Array, w: float, u := 1.0) -> void:
+	var part := q if u >= 1 else Kit.span(q, 0, Kit.length(q) * u) if u > 0 else []
+	if part.size() > 1:
+		k.line(part, Color("050607"), w + 2)
+		k.line(part, Color("b98a34"), w)
+
+
+## Leiterbahn um eine fertige Zone, t: Sekunden seit Beginn. Ein Licht läuft den beiden Spitzen voraus
+func _draw_way(way: Dictionary, t := 99.0) -> void:
+	if t <= 0:
+		return
+	var a := Kit.length(way.right[0])
+	var b := Kit.length(way.left[0])
+	var end := RING - 0.06
+	var mid := 0.06 + (end - 0.06) * a / (a + b)
+	_strip(way.stub, 2, t / 0.06)
+	for i in 2:
+		_strip(way.right[i], 1.5, (t - 0.06) / (mid - 0.06))
+		_strip(way.left[i], 1.5, (t - mid) / (end - mid))
+	var on := clampf((t - mid + 0.04) / 0.08, 0, 1)
+	for p in way.vias if on > 0 else []:
+		k.dot(p, 2.5, Color(Kit.GOLD, on))
+		k.dot(p, 1, Color("0c0d0f", on))
+	var u := (t - 0.06) / (end - 0.06)
+	for i in 2 if u > 0 and u < 1 else 0:
+		var q: Array = way.right[i] + way.left[i]
+		k.glow(_spark, Kit.span(q, 0, maxf(0.5, Kit.length(q) * u))[-1], 12.7, Color(1, 1, 1, minf(1, minf(u / 0.02, (1 - u) / 0.03))))
+
+
+## Das Gold einer frisch vollen Lötstelle wächst aus den drei Bahnen zur Mitte
+func _pour_in(p: Vector2, q: float, t: float) -> void:
+	if t <= 0:
+		return
+	var u := clampf(t / FILL, 0, 1)
+	var a := minf(1, t / 0.06)
+	var inner := 17.6 - lerpf(2.2, 22, Kit.ease_css(u, 0.45, 0, 0.35, 1))
+	if inner <= 0.4:
+		_tin(p, 19.5 * q, _full, a)
+	else:
+		var gap := 0.17 * (1 - Kit.ease_css(minf(1, u / 0.35), 0, 0, 0.58, 1))
+		for i in 3:
+			var rim := []
+			var hole := []
+			for j in 25:
+				var w := -PI / 2 + i * TAU / 3 + lerpf(gap, TAU / 3 - gap, j / 24.0)
+				var v := Vector2.from_angle(w) * q / cos(fposmod(w + PI / 8, PI / 4) - PI / 8)
+				rim.append(v * 19.5)
+				hole.push_front(v * inner)
+			var all := rim + hole
+			k.c.draw_colored_polygon(k.pxs(all.map(func(v): return p + v)), Color(1, 1, 1, a), PackedVector2Array(all.map(func(v): return v / (39 * q) + V(0.5, 0.5))), _full)
+	var edge := clampf((t - FILL + 0.12) / 0.16, 0, 1)
+	if edge > 0:
+		k.line(Kit.shut(Kit.oct(p, 19.5 * q)), Color(Color("ffe9b8"), 0.55 * edge), 0.9)
+
+
+## Der Strom läuft einmal durch die Acht, dann schließt sich der Ring. t: Sekunden, seit er den Platz erreicht hat
+func _eight_in(p: Vector2, q: float, t: float) -> void:
+	if t <= 0:
+		return
+	var a := clampf((t - EIGHT + 0.12) / 0.24, 0, 1)
+	if a > 0:
+		k.glow(_shine, p, 36 * q, Color(1, 1, 1, 0.5 * a))
+		_wreath(p, q, [true, true, true], 0.0, a)
+	var u := Kit.ease_css(clampf(t / EIGHT, 0, 1), 0.4, 0, 0.5, 1)
+	var way := _infinity(p, 9 * q)
+	var part := Kit.span(way, 0, maxf(0.5, Kit.length(way) * u))
+	k.line(part, Color("ffcf6b"), 2.5 * q)
+	if t < EIGHT:
+		k.glow(_spark, part[-1], 8.5, Color(1, 1, 1, minf(1, minf(u / 0.03, (1 - u) / 0.04))))
+
+
 ## Lötstelle, mit einem Verlauf gefüllt
 func _tin(p: Vector2, r: float, tex: Texture2D, a := 1.0) -> Array:
 	var o := Kit.oct(p, r)
@@ -405,21 +520,21 @@ func _tin(p: Vector2, r: float, tex: Texture2D, a := 1.0) -> Array:
 
 
 ## Errungenschaften am Rand der Lötstelle: drei Bahnen im Uhrzeigersinn ab oben, Ziel, alle Zellen, ohne Verlust
-func _wreath(p: Vector2, q: float, have: Array, gap := 0.17) -> void:
+func _wreath(p: Vector2, q: float, have: Array, gap := 0.17, shown := 1.0) -> void:
 	for i in 3:
 		var arc := []
 		for j in 65:
 			var a := -PI / 2 + i * TAU / 3 + lerpf(gap, TAU / 3 - gap, j / 64.0)
 			arc.append(p + Vector2.from_angle(a) * 17.6 * q / cos(fposmod(a + PI / 8, PI / 4) - PI / 8))
-		k.line(arc, Color("050607"), 6.4 * q)
-		k.line(arc, Kit.GOLD if have[i] else Color("3b3017"), 4.4 * q)
+		k.line(arc, Color("050607", shown), 6.4 * q)
+		k.line(arc, Color(Kit.GOLD if have[i] else Color("3b3017"), shown), 4.4 * q)
 		if have[i]:
-			k.line(arc.map(func(v): return v - V(0.5, 0.6)), Color("ffe39a"), 1.5 * q)
+			k.line(arc.map(func(v): return v - V(0.5, 0.6)), Color("ffe39a", shown), 1.5 * q)
 
 
 ## Lötstelle eines offenen Levels. Erst mit allen drei Errungenschaften ist sie ganz aus Gold
-func _spot(p: Vector2, q: float, stars: Array) -> void:
-	if stars.all(func(on): return on):
+func _spot(p: Vector2, q: float, stars: Array, gold: bool) -> void:
+	if gold:
 		k.put("pad", p.x, p.y, q)
 		_tin(p, 19.5 * q, _full)
 	else:
@@ -576,17 +691,36 @@ func _levels() -> Dictionary:
 		else:
 			flow.from = minf(long, flow.from)
 	var late: float = flow.wait + 0.25
-	var free := loop_open()
+	var done := finished()
+	var news := _newly(done)
+	var now := {"full": [], "rows": [], "loop": false} if Kit.calm else news    # bei reduzierter Bewegung steht sofort alles
+	var gold := func(l: Dictionary) -> bool: return done.full.has(l.n) and not now.full.has(l.n)
+	var free: bool = done.loop and not now.loop
 	var last := V(x0 + cell * 3.5, by.call(ZONES.size() - 1))      # letzter Platz: die Endlosrunde
 	var items := [settings_button(), btn("start", 16, cy, cw, ch)]
 	for l in levels:
 		var p: Vector2 = pos[l.n - 1]
 		items.append(btn("L%d" % l.n, p.x - cell / 2, p.y - bh / 2, cell, bh, [["padring", cell / 2, bh / 2, pk]] if l.n == nx else [], [],
-			{"num": l.n, "part": l.open and not l.stars.all(func(on): return on) and l.n != nx, "lock": not l.open, "on": l.n == sel, "k": pk, "next": l.n == nx, "fresh": l.n == neu}))
+			{"num": l.n, "part": l.open and not gold.call(l) and l.n != nx, "gold_at": news.full_at + FILL * 0.45 if now.full.has(l.n) else -1.0, "lock": not l.open, "on": l.n == sel, "k": pk, "next": l.n == nx, "fresh": l.n == neu}))
+	var ways := {}
+	for i in done.rows:
+		ways[i] = _loop_way(last if i == ZONES.size() - 1 else pos[ZONES[i][2] - 1], by.call(i), bh - 3, bx)
+	var tones := []
+	if news.full:
+		tones.append([466, 0.13, news.full_at + FILL - 0.06])
+	if news.loop:
+		tones.append([587, 0.16, news.loop_at + REACH + EIGHT - 0.06])
+	if news.rows:
+		tones.append([ZONE_TONE[news.rows[0]] / 2.0, 0.2, news.part_at])
 	items.append(btn("round", last.x - cell / 2, last.y - bh / 2, cell, bh))
 	return {
 		"main": "start", "head": ["Level|viele", ""], "wires": [via_disc(), from_pad("set")], "items": items, "flow": flow,
-		"tone": [587, 0.24, 0.92] if neu else [ZONE_TONE[mine], 0.12, 0.25] if other else [],
+		"tone": [587, 0.24, 0.92] if neu else [ZONE_TONE[mine], 0.12, 0.25] if other else [], "tones": tones,
+		"grow": func(age: float):                    # über dem Strom, unter den Teilen
+			for i in now.rows:
+				_draw_way(ways[i], age - news.rows_at)
+			if now.loop:
+				_strip([pos[-1], last], 2.4, (age - news.loop_at) / REACH),
 		"low": func():
 			rail(2, vw - 172)
 			for i in ZONES.size():
@@ -600,6 +734,9 @@ func _levels() -> Dictionary:
 				if levels[ZONES[i][1] - 1].open:
 					k.trace([V(bx, by.call(i)), pos[clampi(o, ZONES[i][1], ZONES[i][2]) - 1]], 2.6)
 			k.trace([pos[-1], last], 2.4, 1.0 if free else 0.42)
+			for i in ways:
+				if not now.rows.has(i):
+					_draw_way(ways[i])
 			corners(),
 		"high": func():
 			k.nine("kern", 16, cy, cw, ch, minf(0.8, ch / 200))
@@ -617,14 +754,28 @@ func _levels() -> Dictionary:
 				if not l.open or l.n == nx:
 					k.put("padzu", p.x, p.y, pk)
 				else:
-					_spot(p, pk, l.stars)
+					_spot(p, pk, l.stars, gold.call(l))
 			_eight(last, pk, free)
 			k.put("loch", vw - 44, top0() + 15, 0.56),
 		"alive": func(age: float):
-			var t := 99.0 if Kit.calm or not other else age - late
-			if mine != 3:
-				_wake(3, kx, kw, y0.call(3), h, 0, 0)
-			_wake(mine, kx, kw, y0.call(mine), h, t, 0.0 if Kit.calm else air_turn(age - late if other else age + 1.15)),
+			for i in ZONES.size():
+				var t := 99.0                             # das Bauteil einer fertigen Zone bleibt in Betrieb
+				var spin := deg_to_rad(Time.get_ticks_msec() * 0.08)
+				if now.rows.has(i):
+					t = age - news.part_at
+					spin = air_turn(t)
+				elif not done.rows.has(i):
+					if i != mine:
+						if i == 3:
+							_wake(3, kx, kw, y0.call(3), h, 0, 0)
+						continue
+					t = age - late if other and not Kit.calm else 99.0
+					spin = air_turn(age - late if other else age + 1.15)
+				_wake(i, kx, kw, y0.call(i), h, t, 0.0 if Kit.calm else spin)
+			for n in now.full:
+				_pour_in(pos[n - 1], pk, age - news.full_at)
+			if now.loop:
+				_eight_in(last, pk, age - news.loop_at - REACH),
 		"key": func(p: Vector2, q: float, a: float, halo: bool):    # leuchtende Taste
 			if halo:
 				k.glow(_shine, p, 46 * q, Color(1, 1, 1, a))

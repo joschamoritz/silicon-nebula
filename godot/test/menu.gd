@@ -200,6 +200,27 @@ func _run(size: Vector2i) -> void:
 	await _shot("nullpunkt")
 	_menu.show_page("levels")
 	await _wait(1.4)
+	# Speicher und das letzte Level werden fertig: jeder Ablauf läuft genau einmal
+	_menu.show_page("levels")
+	_check(_menu._page.d.tones.is_empty(), "nichts Neues, kein Ablauf")
+	_main.progress.keep_open(levels.map(func(l): return l.id))
+	for i in range(6, 9):
+		_main.progress.record(levels[i].id, true, 99, 20, 0)
+	_menu.show_page("levels")
+	_check(_menu._page.d.tones.size() == 2 and _menu.pages.closed.rows == [0, 1, 2], "volle Lötstellen und Speicher sind neu %s" % [_menu._page.d.tones])
+	for step in [0.75, 0.6, 0.5, 1.6]:
+		await _wait(step)
+		await _shot("reihe")
+	for i in range(9, 16):
+		_main.progress.record(levels[i].id, true, 1, 20, 1)
+	_menu.show_page("levels")
+	_check(_menu._page.d.tones.size() == 2 and _menu.pages.closed.loop and _menu.pages.closed.rows.size() == 5, "Endlosrunde und die letzten Zonen sind neu %s" % [_menu._page.d.tones])
+	for step in [0.5, 0.6, 0.9, 1.5]:
+		await _wait(step)
+		await _shot("rundum")
+	await _press("L2")
+	_check(_menu._page.d.tones.is_empty(), "danach steht alles still")
+	await _shot("fertig")
 	var open := Words.missing.filter(func(q): return not q.contains("github.io") and not q.ends_with(" entries"))
 	_check(open.is_empty(), "alle Texte übersetzt %s" % [open])
 	print("%d Prüfungen fehlgeschlagen" % _bad if _bad else "Menü in Ordnung")

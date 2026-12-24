@@ -218,7 +218,13 @@ func wake() -> void:
 func click(freq: float, loud: float) -> void:
 	start()
 	if on.sound:
-		_sing("click%d" % int(freq), loud, 1.0, 1)
+		var near := 0.0                 # nächster aufgenommener Ton, der Rest geht über die Tonhöhe
+		for file: String in _data.fx:
+			if file.begins_with("click"):
+				var f := float(file.substr(5))
+				if not near or absf(log(f / freq)) < absf(log(near / freq)):
+					near = f
+		_sing("click%d" % int(near), loud, freq / near, 1)
 
 
 func _sing(file: String, loud: float, pitch: float, rank: int) -> bool:
