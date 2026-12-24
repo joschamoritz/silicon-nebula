@@ -52,8 +52,11 @@ jobs:
 
       - name: Regeln prüfen
         run: |
-          "$GD" --headless --path godot --script res://test/parity.gd | tee "$RUNNER_TEMP/parity.log"
-          grep -q " 0 Läufe mit Fehler" "$RUNNER_TEMP/parity.log"
+          # Ein Test mit Skriptfehler beendet sich nicht von selbst, darum die Zeitgrenze
+          check() { timeout "$1" "$GD" --headless --path godot --script "res://test/$2.gd" 2>&1 | tee "$RUNNER_TEMP/$2.log"; grep -q "$3" "$RUNNER_TEMP/$2.log" && ! grep -q "SCRIPT ERROR" "$RUNNER_TEMP/$2.log"; }
+          check 900 parity " 0 Läufe mit Fehler"
+          check 300 endless " 0 Fehler"
+          check 120 progress "Spielstand in Ordnung"
 
       - name: Xcode-Projekt erzeugen
         env:

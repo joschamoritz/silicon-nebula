@@ -23,7 +23,10 @@ var sound: Sound
 var slabs := Slabs.new()
 var _parts := []               ## Bilder und Shader der Bauteile: erst Pfade, ab dem ersten Start die Dateien selbst
 var flow := 0.0                ## Tempo der Scheibe, geglättet: steuert die Musik
-var playing := false
+var playing := false:
+	set(on):
+		playing = on
+		DisplayServer.screen_set_keep_on(on)       # beim Neigen berührt niemand den Bildschirm, im Menü darf er ausgehen
 var tale := false              ## der Anfang der Geschichte läuft
 var tilt_on := false
 var edges := Vector2.INF       ## test/menu.gd gibt hier die sicheren Ränder vor
@@ -45,6 +48,7 @@ var _haptics: Object           ## Vibrationsmotor des iPhones; iPads haben keine
 
 
 func _ready() -> void:
+	playing = false
 	_read_calm()
 	Words.english = (language if language else OS.get_locale_language()) != "de"
 	Slabs.english = Words.english
@@ -304,9 +308,14 @@ func _finish() -> void:
 	if run:
 		menu.end_stage("clear" if g.state == "won" else "over", _sum)
 		return
+	menu.end(_sum)
+
+
+## Ergebnis eines Levels, sofort gesichert
+func _score() -> Dictionary:
 	var l: Dictionary = menu.pages.levels[level]
 	var lost: int = Rules.LIVES + g.got / Rules.CAPSULES_PER_BALL - g.lives
-	menu.end({"won": g.state == "won", "cells": g.got, "lost": lost, "now": progress.record(_levels[level].id, g.state == "won", g.got, l.cells, lost)})
+	return {"won": g.state == "won", "cells": g.got, "lost": lost, "now": progress.record(_levels[level].id, g.state == "won", g.got, l.cells, lost)}
 
 
 func _process(delta: float) -> void:
@@ -353,6 +362,8 @@ func _process(delta: float) -> void:
 	hud.lives(g.lives)
 	if g.state == "won" or g.state == "over":
 		var before := _ended
+		if before == 0 and not run and not bot.is_valid():      # schon jetzt, nicht erst mit der Tafel: Wer die App gleich beendet, behält den Sieg
+			_sum = _score()
 		_ended += dt
 		var wait := 0.7 if g.state == "over" else 3.6 if view.last else 2.0
 		if before <= wait and _ended > wait:

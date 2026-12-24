@@ -1,6 +1,7 @@
 class_name Licenses
 extends RefCounted
 ## Texte der Seite „Info & Lizenzen“. Alles kommt aus Godot selbst und aus font/OFL.txt, der Wortlaut bleibt unverändert.
+## Nur MoltenVK, das Godot der iPhone-App beilegt, fehlt in Godots Liste.
 
 ## Adressen für die beiden Links nach draußen. Solange eine leer ist, sagt die Taste das und öffnet nichts.
 const LINKS := {"privacy": "https://joschamoritz.github.io/silicon-nebula/datenschutz/", "support": "https://joschamoritz.github.io/silicon-nebula/support/"}
@@ -30,6 +31,7 @@ static func parts() -> Array[Dictionary]:
 				if not owners.has(o):
 					owners.append(o)
 		_parts.append({"n": q.name, "l": ", ".join(kinds), "c": owners})
+	_parts.append({"n": "MoltenVK", "l": "Apache-2.0", "c": ["2015-2026, The Brenwill Workshop Ltd."]})
 	_parts.sort_custom(func(a, b): return a.n.naturalnocasecmp_to(b.n) < 0)
 	return _parts
 

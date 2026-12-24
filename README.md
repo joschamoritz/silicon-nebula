@@ -1,6 +1,6 @@
 # Silicon Nebula
 
-Ein Geschicklichkeitsspiel für das iPhone: Du lässt eine schwere Metallscheibe über eine riesige Platine gleiten, durch Neigen oder mit dem Finger. Sechzehn Level und eine Endlosrunde, keine Uhr, Deutsch und Englisch. Gebaut mit Godot 4.8.
+Ein Geschicklichkeitsspiel für das iPhone: Du lässt eine weiße Scheibe über eine riesige Platine gleiten, durch Neigen oder mit dem Finger. Sechzehn Level und eine Endlosrunde, keine Uhr, Deutsch und Englisch. Gebaut mit Godot 4.8.
 
 [Website](https://joschamoritz.github.io/silicon-nebula/) · [Support](https://joschamoritz.github.io/silicon-nebula/support/) · [Datenschutz](https://joschamoritz.github.io/silicon-nebula/datenschutz/)
 

@@ -1,6 +1,6 @@
 class_name Kit
 extends RefCounted
-## Zeichenwerkzeug des Platinenmenüs. Alle Maße sind Punkte wie im Browser;
+## Zeichenwerkzeug des Platinenmenüs. Alle Maße sind Punkte;
 ## gezeichnet wird in echten Gerätepixeln (Faktor s), damit Linien und Schrift scharf bleiben.
 
 const GOLD := Color("d8a63a")

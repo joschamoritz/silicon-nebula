@@ -1,6 +1,6 @@
 class_name Hud
 extends Control
-## Anzeige im Spiel: Zellen links, Scheibenmagazin und Pausentaste rechts. Übertragen aus style.css, createLives und index.html.
+## Anzeige im Spiel: Zellen links, Scheibenmagazin und Pausentaste rechts.
 
 signal paused
 
@@ -150,6 +150,13 @@ func _process(delta: float) -> void:
 	if _press != want:
 		_press = move_toward(_press, want, delta / (0.04 if _on else 0.12))
 		_key.queue_redraw()
+
+
+## Endet das Spiel, während ein Finger auf der Taste liegt, käme sein Loslassen nicht mehr an
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and not visible:
+		_finger = -1
+		_on = false
 
 
 ## Trefferfläche 52 x 52, größer als die Taste

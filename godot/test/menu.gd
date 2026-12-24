@@ -105,7 +105,7 @@ func _run(size: Vector2i) -> void:
 	await _expect("parts")
 	var read: Reader = _menu._page.read
 	var mid := read.rect.get_center()
-	_check(Licenses.parts().size() == 103, "103 Komponenten")
+	_check(Licenses.parts().size() == 104, "104 Komponenten")
 	await _swipe(mid + Vector2(0, 150), mid - Vector2(0, 150))
 	await _wait(4.0)
 	_check(_menu.mode == "parts" and read.at > 250, "Wischen rollt und löst nichts aus (%d)" % read.at)
@@ -169,10 +169,16 @@ func _run(size: Vector2i) -> void:
 	_main.edges = rim
 	_main.hud.resized.emit()
 	_check(_main.hud.top == _main.safe_edges().x, "auch bei Größenänderung")
+	_touch(_main.hud.key_area().get_center() - _menu.stage.position, true)
+	await _wait(0.1)
 	_main.g.state = "won"
 	_main.g.got = 12
+	await _wait(0.1)
+	_check(Progress.new(FILE).stars(_main._levels[1].id)[0], "der Sieg ist sofort gesichert")
 	await _wait(3.2)
 	await _expect("end")
+	_touch(_main.hud.key_area().get_center() - _menu.stage.position, false)
+	_check(_main.hud._finger == -1, "die Pausentaste hält keinen Finger fest")
 	await _press("next")
 	_check(_main.playing and _main.level == 2, "Level 3 läuft")
 	for tilt in [true, false]:

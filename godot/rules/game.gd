@@ -1211,7 +1211,7 @@ static func _dist(dx: float, dy: float) -> float:
 	return sqrt(dx * dx + dy * dy)
 
 
-## Rundet wie Math.round in JavaScript: .5 immer nach oben. round() von Godot rundet -0.5 auf -1.
+## Rundet .5 immer nach oben. round() von Godot rundet -0.5 auf -1.
 static func _round(v: float) -> float:
 	return floorf(v + 0.5)
 

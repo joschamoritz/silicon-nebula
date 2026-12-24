@@ -72,7 +72,7 @@ const EN := {
 	"Runde zu Ende": "Run over",
 	"Das ist dein neuer Bestwert.": "That is your new best score.",
 	"Neue Runde": "New run",
-	"Wirklich neu?": "Really new?",
+	"Wirklich neu?": "Start over?",
 	"Die offene Runde endet": "Ends your open run",
 	"Noch einmal": "Play again",
 	"Info": "Info",
