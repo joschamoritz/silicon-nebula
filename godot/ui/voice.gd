@@ -96,12 +96,12 @@ func _item(out: Array[Dictionary], o: Dictionary) -> void:
 		if o.lock:
 			more.off = true
 			more.more = Words.t("Öffnet sich nach Level %s", [o.num - 1])
-	elif o.id == "new" and menu._sure:
-		name_ = Words.t("Wirklich neu?")
+	elif o.id == menu._sure:
+		name_ = Words.t(Menu.SURE[o.id][0])
 	elif o.texts:
 		name_ = o.texts[0].t
 		more.more = o.texts[0].sub
-		if o.id in ["sound", "music", "control"]:
+		if o.id in ["sound", "music", "buzz", "control"]:
 			role = AccessibilityServer.ROLE_CHECK_BUTTON
 			more.on = o.on
 		elif Licenses.LINKS.has(o.id):

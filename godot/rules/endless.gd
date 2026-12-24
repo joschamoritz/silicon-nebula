@@ -97,7 +97,7 @@ func check(total: int) -> void:
 	var r: Dictionary = book().rules
 	streak += 1                               # nach einem Verlust zählt der Abschnitt wieder einfach
 	var n := total - _got
-	var won := floori((r.base + r.cell * n) * minf(r.most, 1 + r.streak * (streak - 1)) + 0.5)
+	var won := floori((r.base + r.cell * n) * factor(streak - 1) + 0.5)
 	_got = total
 	done += 1
 	cells += n
@@ -105,6 +105,12 @@ func check(total: int) -> void:
 	_sum.parts += 1
 	_sum.cells += n
 	_sum.points += won
+
+
+## So viel zählt ein Abschnitt, vor dem schon so viele ohne Verlust liegen
+static func factor(before: int) -> float:
+	var r: Dictionary = book().rules
+	return minf(r.most, 1 + r.streak * before)
 
 
 func lose() -> void:

@@ -7,7 +7,7 @@ extends RefCounted
 const FIRST := ["first-trace", "open-circuit", "logic-gate", "jumper", "crosstalk", "data-bus", "push-pull", "induction", "cold-joint", "silicon-core"]
 
 var _file: String
-var _data := {"version": 1, "stars": {}, "open": [], "sound": true, "music": true, "story": false, "round": {}, "best": {"points": 0, "done": 0}}
+var _data := {"version": 1, "stars": {}, "open": [], "sound": true, "music": true, "buzz": true, "story": false, "round": {}, "best": {"points": 0, "done": 0}}
 
 
 func _init(file := "user://progress.json") -> void:
@@ -45,7 +45,7 @@ func _take(old: Dictionary) -> void:
 		for key in _data.best:
 			if old.best.get(key) is float:
 				_data.best[key] = maxi(0, int(old.best[key]))
-	for key in ["sound", "music", "story"]:
+	for key in ["sound", "music", "buzz", "story"]:
 		if old.get(key) is bool:
 			_data[key] = old[key]
 

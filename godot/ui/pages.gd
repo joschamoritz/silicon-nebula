@@ -34,6 +34,8 @@ var round := {"best": 0, "far": 0, "open": {}}    ## Endlosrunde: Bestwert, weit
 var run := {}                  ## Stand der laufenden Etappe oder Ergebnis der Runde
 var sound := true
 var music := true
+var buzz := true
+var motor := false             ## das Gerät kann vibrieren, sonst fehlt der Schalter
 var tilt := false
 var text := "godot"            ## offener Lizenztext: godot, sora oder die Nummer einer Komponente
 var text_from := "info"
@@ -854,6 +856,11 @@ static func number(n: int) -> String:
 	return t
 
 
+## Faktor der Serie, „×1,4“
+static func times(f: float) -> String:
+	return "×" + str(snappedf(f, 0.1)).trim_suffix(".0").replace(".", "." if Words.english else ",")
+
+
 ## Unterteil der Tafeln: links „Neue Runde“ oder Bestückung, rechts zurück zu den Leveln
 func _foot(fresh_: bool) -> Dictionary:
 	var cb := low()
@@ -887,8 +894,8 @@ func _foot(fresh_: bool) -> Dictionary:
 func _loop(m: String) -> Dictionary:
 	match m:
 		"clear":
-			return _panel({"main": "onward", "head": [Words.t("Etappe %s geschafft", [run.stage]), "Ohne Verlust: Eine Scheibe ist zurück." if run.back else ""], "name": "Punkte gesamt",
-				"from": run.points - run.won, "to": run.points, "lives": run.lives, "back": run.back, "cols": [["+" + number(run.won), "Diese Etappe"], [str(run.cells), "Zellen"]]})
+			return _panel({"main": "onward", "head": [Words.t("Etappe %s geschafft", [run.stage]), "Ohne Verlust: Eine Scheibe ist zurück." if run.back else "Ohne Verlust gibt es mehr Punkte." if run.stage == 1 else ""], "name": "Punkte gesamt",
+				"from": run.points - run.won, "to": run.points, "lives": run.lives, "back": run.back, "cols": [["+" + number(run.won), "Diese Etappe"], [str(run.cells), "Zellen"], [times(run.next), "Serie"]], "split": [0, 0.42, 0.7, 1]})
 		"hold":
 			return _panel({"main": "resume", "head": ["Pause", ""], "name": "Etappe", "big": str(run.stage), "lives": run.lives, "fresh": true, "mid": _middle() if tilt else {}})
 		"over":
@@ -928,13 +935,13 @@ func _panel(q: Dictionary) -> Dictionary:
 	var wy: float = ko + ((18.0 if sm else 22.0) if big else 25.0 if sm else 31.0)
 	var wh := minf(92.0 if big else 80.0, cy + ch - p - foot - ((13.0 if sm else 20.0) if cols else 0.0 if big else 8.0) - wy)
 	var sy: float = cy + ch - p - 36
-	var sw := iw / maxf(1, cols.size())
+	var part: Array = q.get("split", range(cols.size() + 1).map(func(i): return i / maxf(1, cols.size())))      # Spalten der unteren Zeile als Anteile
 	var disc := func(i: int) -> Vector2: return V(cx + cw - m - 14 - (2 - i) * 32, ko - 1)
 	var back: bool = q.get("back", false)
 	var mid: Dictionary = q.get("mid", {})
 	var out := {
 		"ball": mid.get("ball", {}), "main": q.main, "title": true, "head": q.head,
-		"said": [["%s %s" % [Words.t(q.name), big if big else number(q.to)], Rect2(cx, cy, cw, ch - foot)]] + range(cols.size()).map(func(i): return ["%s %s" % [Words.t(cols[i][1]), cols[i][0]], Rect2(ix + sw * i, sy, sw, 36)]),
+		"said": [["%s %s" % [Words.t(q.name), big if big else number(q.to)], Rect2(cx, cy, cw, ch - foot)]] + range(cols.size()).map(func(i): return ["%s %s" % [Words.t(cols[i][1]), cols[i][0]], Rect2(ix + iw * part[i], sy, iw * (part[i + 1] - part[i]), 36)]),
 		"items": f.items + ([mid.item] if mid else []),
 		"wires": [{"id": q.main, "p": [V(vw / 2 - 7, DY - DR + 4), V(vw / 2 - 7, lu), V(12, lu), V(12, lo), V(vw - 12, lo), V(vw - 12, lu), V(vw / 2 + 7, lu), V(vw / 2 + 7, DY - DR + 4)]}] + f.wires,
 		"low": func():
@@ -960,9 +967,11 @@ func _panel(q: Dictionary) -> Dictionary:
 			if big:
 				k.row(big, ix - 3, wy + 4, wh * 0.8, wh, 700, Kit.PRINT, 0, -0.06)
 			for i in cols.size():
-				var x := ix + sw * i + (10 if i else 0)
+				var left: float = ix + iw * part[i]
+				var sw: float = iw * (part[i + 1] - part[i])
+				var x := left + (10 if i else 0)
 				if i:
-					k.line([V(ix + sw * i, sy + 3), V(ix + sw * i, sy + 35)], Color(1, 1, 1, 0.12), 1)
+					k.line([V(left, sy + 3), V(left, sy + 35)], Color(1, 1, 1, 0.12), 1)
 				var fs := fit(cols[i][0], sw - (14 if i else 8), 18, 13)
 				k.row(cols[i][0], x, sy, fs * 1.15, fs, 700, Kit.PRINT, 0, -0.03)
 				k.row(Words.t(cols[i][1]), x, sy + fs * 1.15 + 2, 16, 12.5, 400, Kit.MATT)
@@ -995,35 +1004,40 @@ func sub_wide() -> float:
 func _settings() -> Dictionary:
 	var ct := top0() + (34 if small() else 46)
 	var cb := low() - 4
-	var rh := (cb - ct) / 3
+	var list := [["sound", "Ton", "", sound, "piezo", 0.94], ["music", "Musik", "", music, "wendel", 0.94]] + ([["buzz", "Vibration", "", buzz, "", 0.94]] if motor else [])
+	list.append(["control", "Neigen", "Das Gerät steuert" if tilt else "Der Finger steuert", tilt, "sensor", 0.66])
+	var n := list.size()
+	var rh := (cb - ct) / n
+	var tight := rh < 104                          # vier Zeilen auf kleinen Bildschirmen: kleinere Lötbrücken
+	var jk := 0.74 if tight else 0.92
 	var q := minf(1.12, minf((rh - 10) / 100, vw / 375))
 	var dy := 15 * minf(1, q + 0.1)
 	var rows := []
 	var wires := []
 	var items := []
-	for i in 3:
-		var o: Array = [["sound", "Ton", "", sound, "piezo", 0.94], ["music", "Musik", "", music, "wendel", 0.94], ["control", "Neigen", "Das Gerät steuert" if tilt else "Der Finger steuert", tilt, "sensor", 0.66]][i]
-		var l := i == 1
+	for i in n:
+		var o: Array = list[i]
+		var l := i % 2 == 1
 		var y := ct + rh * (i + 0.5)
 		var cx := vw - 28 - 52 * q if l else 28 + 52 * q
 		var jx := 76.0 if l else vw - 76
 		var d := 1 if l else -1
 		var jy := y + dy
 		rows.append({"l": l, "y": y, "cx": cx, "jx": jx, "s": d, "n": o[4], "k": q * o[5]})
-		var e := 12.0 if l else vw - (19 if i == 2 else 10)
+		var e := (12.0 if i == 1 else 19.0) if l else vw - (19 if i == 2 else 10)
 		var dx := vw / 2 - d * (DR - 6)
-		var ly: float = DY + [6, 0, -14][i]
-		wires.append({"id": o[0], "p": [V(dx, ly), V(e, ly), V(e, jy), V(jx - d * 36, jy)]})
-		wires.append({"id": o[0], "quiet": true, "p": [V(jx + d * 36, jy), V(cx - d * 40 * q, jy)]})
+		var ly: float = DY + [6, 0, -14, -14][i]
+		wires.append({"id": o[0], "p": [V(dx, ly), V(e, ly), V(e, jy), V(jx - d * 39 * jk, jy)]})
+		wires.append({"id": o[0], "quiet": true, "p": [V(jx + d * 39 * jk, jy), V(cx - d * 40 * q, jy)]})
 		var y0 := y - rh / 2 + 2
-		var label := tx(o[1], o[2], jx - 46 if l else vw - 192, jy - 26 - (41 if o[2] else 25) - y0, 150, 0.0 if l else 1.0)
-		items.append(btn(o[0], 6, y0, vw - 12, rh - 4, [["zu", jx - 6, jy - y0, 0.92]], [label], {"on": o[3]}))
+		var label := tx(o[1], o[2], jx - 46 if l else vw - 192, jy - (21 if tight else 26) - (41 if o[2] else 25) - y0, 150, 0.0 if l else 1.0)
+		items.append(btn(o[0], 6, y0, vw - 12, rh - 4, [["zu", jx - 6, jy - y0, jk]], [label], {"on": o[3]}))
 	wires.append(from_left([V(ML, rows[0].y), V(rows[0].cx - 44 * q, rows[0].y)]))
 	wires.append(from_pad("info"))
 	items.append(btn("info", vw - 132, top0() - 9, 112, 48, [["lot", 88, 24, 0.56]], [tx("Info", "", 0, 14, 68, 1.0, true)]))
 	if tilt:
 		items.append(btn("rezero", 8, DY - 26, 84, 74, [["lot", 36, 26, 0.7]], [tx("Nullpunkt", "", 0, 52, 84, 0, true)]))
-	return {
+	var out := {
 		"main": "back", "head": ["Einstellungen", ""], "wires": wires, "items": items,
 		"low": func():
 			rail(2, vw - 112)
@@ -1034,17 +1048,66 @@ func _settings() -> Dictionary:
 					k.bundle([V(r.jx + r.s * 30, r.y + dy + 30), V(r.cx - r.s * 30 * q, r.y + dy + 30)], 3, {"vs": 1, "ve": 1, "stag": 9.0})
 			corners(),
 		"high": func():
-			for i in 3:
+			for i in n:
 				var r: Dictionary = rows[i]
-				k.put(r.n, r.cx, r.y, r.k)
-				if i == 2:
+				if r.n:
+					k.put(r.n, r.cx, r.y, r.k)
+				if r.n == "sensor":
 					k.put("masse", r.cx, r.y, r.k)
-				k.put("offen", r.jx, r.y + dy, 0.92)
+				k.put("offen", r.jx, r.y + dy, jk)
 				if rh > 112:
 					k.fill(118.0 if r.l else 102 * q + 22, r.y - rh / 2 + 12, vw - 228 if r.l else 82.0, 52 if rh > 150 else 27, i * 4 + 1)
 			k.put("loch", vw - 44, port(), 0.56)
 			if tilt:
 				k.put("loch", 44, DY, 0.7)}
+	if motor:                                    # der Motor bewegt sich, darum liegt er über den ruhenden Bildern
+		out.turned = -9.0
+		out.alive = func(age: float): _shaker(V(rows[2].cx, rows[2].y), rows[2].k, 9.0 if Kit.calm else age - out.turned)
+	return out
+
+
+## Vibrationsmotor: Stahldose mit Fenster, darin die Unwucht aus Messing. t: Sekunden seit dem Einschalten, dann läuft er kurz an
+func _shaker(p: Vector2, q: float, t: float) -> void:
+	var u := clampf(t / 0.6, 0, 1)
+	var a := -0.6 + TAU * 2 * (1 - pow(1 - u, 2.4))
+	p.x += sin(t * 90) * 0.9 * (1 - u)
+	var r := 43.0 * q
+	for i in [-1, 1]:                            # zwei Anschlussfahnen
+		k.area([V(0, -6), V(17, -6), V(17, 6), V(0, 6)].map(func(v): return p + (v + V(37, i * 13)) * q), Color("8f6a20"))
+		k.area([V(0, -5), V(15, -5), V(15, 4), V(0, 4)].map(func(v): return p + (v + V(38, i * 13)) * q), Color("d9ac4c"))
+		k.dot(p + V(49, i * 13) * q, 2.4 * q, Color("0c0d0f"))
+	k.glow(_shade, p + V(2, 5) * q, r + 11 * q)
+	_steel_disc(p, r)
+	k.dot(p, r - 3 * q, Color("2b2e30"))
+	_steel_disc(p, r - 4 * q)
+	k.dot(p, r - 9 * q, Color("050607"))
+	k.dot(p, r - 10.5 * q, Color("121416"))
+	var half := func(from: float, to: float, far: float, wide: float) -> Array:
+		var pts := []
+		for i in 25:
+			pts.append(p + Vector2.from_angle(lerpf(a - far, a + far, i / 24.0)) * to)
+		for i in 13:
+			pts.append(p + Vector2.from_angle(lerpf(a + wide, a - wide, i / 12.0)) * from)
+		return pts
+	k.area(half.call(7 * q, r - 12 * q, 1.42, 1.9).map(func(v): return v + V(1.2, 2.2) * q), Color("000000aa"))
+	k.area(half.call(7 * q, r - 12 * q, 1.42, 1.9), Color("8f6a20"))
+	k.area(half.call(8 * q, r - 13.5 * q, 1.38, 1.8), Color("c4963b"))
+	k.ring(p, r - 15 * q, Color("ffe39a", 0.8), 1.2 * q, a - 1.3, a + 1.3)
+	k.ring(p, r - 22 * q, Color("8f6a20"), 1.0 * q, a - 1.2, a + 1.2)
+	_steel_disc(p, 9 * q)
+	k.dot(p, 4 * q, Color("34383a"))
+	k.dot(p, 2.6 * q, Color("0a0b0c"))
+
+
+func _steel_disc(p: Vector2, r: float) -> void:
+	var pts := []
+	var uv := PackedVector2Array()
+	for i in 48:
+		var v := Vector2.from_angle(i * TAU / 48)
+		pts.append(p + v * r)
+		uv.append(V(0.5, 0.5) + v * 0.5)
+	k.c.draw_colored_polygon(k.pxs(pts), Color.WHITE, uv, _steel)
+	k.ring(p, r, Color("4d5356"), 0.6)
 
 
 # ---------------------------------------------------------------- Unterteil von Pause und Levelende

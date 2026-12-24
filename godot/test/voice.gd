@@ -72,7 +72,7 @@ func _pages(s: Array) -> void:
 			pages.text = "0"
 			pages.text_from = "parts"
 			pages.result = {"won": true, "cells": 9, "lost": 1, "now": [true, false, false]}
-			pages.run = {"stage": 2, "lives": 2, "won": 300, "points": 1300, "cells": 4, "back": false, "done": 7, "record": true, "best": 1300}
+			pages.run = {"stage": 2, "lives": 2, "won": 300, "points": 1300, "cells": 4, "back": false, "next": 1.4, "done": 7, "record": true, "best": 1300}
 			_menu.show_page(m, true)
 			var parts := _voice.parts()
 			for o in _menu._page.d.items:

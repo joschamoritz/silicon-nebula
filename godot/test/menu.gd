@@ -95,6 +95,19 @@ func _run(size: Vector2i) -> void:
 	await _expect("settings")
 	await _press("music")
 	_check(not _main.progress.get_option("music"), "Musik aus")
+	_check(not _menu._page.d.items.any(func(o): return o.id == "buzz"), "ohne Vibrationsmotor kein Schalter")
+	_main.motor = true
+	_menu.show_page("settings", true)
+	await _wait(0.5)
+	_menu.press("buzz")
+	_check(not Progress.new(FILE).get_option("buzz"), "Vibration aus")
+	_menu.press("buzz")
+	await _wait(0.8)
+	_check(Progress.new(FILE).get_option("buzz"), "Vibration an")
+	await _shot("vibration")
+	_main.motor = false
+	_menu.show_page("settings", true)
+	await _wait(0.5)
 	await _wait(0.4)
 	await _shot("musik-aus")
 	await _press("info")
@@ -162,6 +175,24 @@ func _run(size: Vector2i) -> void:
 	await _leave()
 	_check(_menu.mode == "pause", "App-Wechsel im Menü ändert nichts")
 	await _center_in("pause")
+	_check(not _main.at_stake(), "vor dem ersten Kontrollpunkt fragt die Pause nicht nach")
+	_main._far = true
+	for id in ["again", "levels"]:
+		_menu.press(id)
+		await _wait(0.3)
+		_check(_menu.mode == "pause" and _menu._sure == id, "erst nachfragen: " + id)
+	await _shot("wirklich")
+	_main._far = false
+	held = _main.g.time
+	_menu.press("play")
+	while _menu.mode != "game":
+		await process_frame
+	await _wait(0.3)
+	_check(_main.playing and _main.g.time == held, "nach „Weiter“ steht das Spiel kurz")
+	await _wait(1.0)
+	_check(_main.g.time > held, "und läuft dann weiter")
+	await _leave()
+	await _wait(1.0)
 	var rim: Vector2 = _main.edges
 	_main.edges = Vector2(47, 20)
 	await _press("play")

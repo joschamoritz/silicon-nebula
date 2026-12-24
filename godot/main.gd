@@ -10,6 +10,8 @@ const BUZZ := {"deny": [25, 0.6], "shotdown": [80, 1.0], "crush": [80, 1.0], "sh
 	"shieldout": [50, 0.8], "seated": [40, 0.7], "fall": [60, 0.7],
 	"grip": [35, 0.7], "lamp": [12, 0.5], "switch": [60, 1.0]}       # Ziel: Backen greifen, Leuchte geht an, Hauptschalter rastet ein
 
+const HOLD := 0.7              ## s, so lange steht das Spiel nach „Weiter“ noch still; das Menü ist nach 0,35 s weg
+
 signal buzzed(ms: int, power: float)
 
 var level := 0
@@ -44,6 +46,9 @@ var _ended := 0.0
 var _zero := Vector2.ZERO
 var _stick: Node2D
 var _quiet := 0.0              ## s bis zum nächsten Ticken an der Kante
+var motor := false             ## das Gerät kann vibrieren; test/menu.gd gibt es hier vor
+var _hold := 0.0               ## s, bis es nach der Pause weitergeht
+var _far := false              ## mindestens ein Kontrollpunkt ist erreicht
 var _haptics: Object           ## Vibrationsmotor des iPhones; iPads haben keinen
 
 
@@ -58,6 +63,7 @@ func _ready() -> void:
 		get_window().content_scale_factor = DisplayServer.screen_get_scale()
 	if Engine.has_singleton("AppleEmbedded") and Engine.get_singleton("AppleEmbedded").supports_haptic_engine():
 		_haptics = Engine.get_singleton("AppleEmbedded")
+	motor = motor or _haptics != null or OS.has_feature("android")
 	progress = progress if progress else Progress.new()
 	sound = Sound.new()
 	add_child(sound)
@@ -129,7 +135,8 @@ func set_option(key: String, on: bool) -> void:
 		tilt_on = on              # wird bei jedem Start neu gewählt, samt Nullpunkt
 	else:
 		progress.set_option(key, on)
-		sound.set_option(key, on)
+		if key != "buzz":
+			sound.set_option(key, on)
 
 
 func play(nr: int, fresh: bool) -> void:
@@ -138,7 +145,14 @@ func play(nr: int, fresh: bool) -> void:
 		level = nr
 		begin()
 	else:
+		_hold = HOLD
+		view.ready_up(HOLD)
 		_resume()
+
+
+## Ein Neubeginn würde einen Fortschritt verwerfen, das Menü fragt dann einmal nach
+func at_stake() -> bool:
+	return _far
 
 
 ## Bestwerte und die wartende Runde. Eine Runde zählt erst als offen, wenn darin etwas geschehen ist
@@ -182,6 +196,8 @@ func begin() -> void:
 		_parts = _parts.map(ResourceLoader.load_threaded_get)
 	if view:
 		view.queue_free()
+	_hold = 0.0
+	_far = false
 	sound.wake()
 	if run:
 		_open_stage()
@@ -230,7 +246,7 @@ func _count(e: Dictionary) -> void:
 				progress.set_round(run.state())
 		"won":
 			var s := run.finish(g.got)
-			_sum = {"stage": run.stage + 1, "won": s.points, "points": run.points, "cells": s.cells, "lives": run.lives, "back": s.back}
+			_sum = {"stage": run.stage + 1, "won": s.points, "points": run.points, "cells": s.cells, "lives": run.lives, "back": s.back, "next": Endless.factor(run.streak)}
 			run.next()
 			_stage = Stage.new(run)
 			progress.set_round(run.state())
@@ -322,7 +338,7 @@ func _process(delta: float) -> void:
 	if view:
 		view.visible = playing or not menu or not menu.covers()
 	var dt := minf(0.05, delta)
-	var want := minf(Sound.TOP, Vector2(g.vx, g.vy).length() / 7) if playing and g.state == "play" else 0.0
+	var want := minf(Sound.TOP, Vector2(g.vx, g.vy).length() / 7) if playing and g.state == "play" and _hold <= 0 else 0.0
 	flow += (want - flow) * (1 - exp(-dt * (3.2 if want > flow else 1.5)))
 	sound.update(delta, flow, playing)
 	if not playing:
@@ -331,6 +347,13 @@ func _process(delta: float) -> void:
 		return
 	if tale:
 		_run_tale(dt)
+		return
+	if _hold > 0:                 # nach der Pause: Alles steht, nur die Scheibe läuft an
+		_hold -= dt
+		view.draw_frame(0.0, dt)
+		for e in view.cues:
+			sound.play(e)
+		view.cues.clear()
 		return
 	var tilt := _input_tilt()
 	_owed += dt
@@ -342,6 +365,7 @@ func _process(delta: float) -> void:
 	for e in g.events:
 		if run:
 			_count(e)
+		_far = _far or e.type == "check"
 		view.event(e)
 		var off: bool = e.type == "won" and view.last
 		sound.play({"type": "poweroff"} if off else {"type": "heiss"} if e.type == "charge" and e.color == "hot" else e)
@@ -406,7 +430,7 @@ func _feel(what: String) -> void:
 func _buzz(ms: int, power: float, pause: float) -> void:
 	_quiet = pause
 	buzzed.emit(ms, power)
-	if _haptics or OS.has_feature("android"):
+	if (_haptics or OS.has_feature("android")) and progress.get_option("buzz"):
 		Input.vibrate_handheld(ms, power)
 
 

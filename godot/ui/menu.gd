@@ -9,6 +9,8 @@ signal ticked(ms: int, power: float)           ## feines Ticken in der Hand
 
 const CAP := {"start": "Los", "tilt": "Neigen", "finger": "Finger", "zero": "Nullpunkt setzen", "ready": "Weiter|nächstes", "done": "Zurück", "back": "Zurück", "play": "Weiter|Pause", "next": "Weiter|nächstes", "again": "Nochmal", "levels": "Level wählen",
 	"begin": "Los", "goon": "Weiter|Pause", "resume": "Weiter|Pause", "anew": "Noch einmal", "onward": "Weiter|nächstes"}
+## Tasten, die etwas verwerfen: Rückfrage auf der Taste und Folge unter dem Lüfter
+const SURE := {"new": ["Wirklich neu?", "Die offene Runde endet"], "again": ["Wirklich neu?", "Dieser Versuch endet"], "levels": ["Wirklich raus?", "Dieser Versuch endet"]}
 const TRAVEL := 70.0
 const ROLL := 0.32             ## so lange rollt die Kugel nach dem Setzen in die Mitte
 const SAID := 1.6              ## so lange steht „Gesetzt“ da
@@ -60,7 +62,7 @@ var _groove: Node2D
 var _slot: Node2D
 var _page: Page
 var _back_to := "levels"
-var _sure := false             ## „Neue Runde“ ist einmal angetippt
+var _sure := ""                ## Taste aus SURE, die einmal angetippt ist
 var _trail: Array[String] = []  ## Weg durch die Seiten: jede liegt rechts neben der, von der man kommt
 var _col := 0
 var _parts_at := 0.0           ## gerollte Stelle der Komponentenliste
@@ -276,6 +278,8 @@ func _refresh() -> void:
 	pages.levels = host.level_list()
 	pages.sound = host.progress.get_option("sound")
 	pages.music = host.progress.get_option("music")
+	pages.buzz = host.progress.get_option("buzz")
+	pages.motor = host.motor
 	pages.tilt = host.tilt_on
 	pages.round = host.round_info()
 	if mode == "start":
@@ -354,7 +358,7 @@ func _build(m: String) -> Page:
 
 func _now(m: String, d: Dictionary) -> Array:
 	if m == "settings":
-		return ["sound", "music", "control"].filter(func(i): return pages.tilt if i == "control" else pages.get(i))
+		return ["sound", "music", "buzz", "control"].filter(func(i): return pages.tilt if i == "control" else pages.get(i))
 	if m == "levels":
 		return ["L%d" % pages.sel]
 	if m == "zero":
@@ -395,7 +399,7 @@ func show_page(m: String, still := false) -> void:
 	mode = m
 	_boost = 1.0
 	_pressed.clear()
-	_sure = false
+	_sure = ""
 	_refresh()
 	var old := _world.get_children()
 	var p := _build(m)
@@ -598,8 +602,10 @@ func _draw_over(p: Page) -> void:
 			k.ink(str(o.num), mid.x, mid.y + f * 0.34, f, 600 if o.lock else 700, Color("8d9092") if o.lock else Color("ffe2a0").lerp(Color("201603"), dark) if o.part else Color("8d9092").lerp(Color("201603"), up), 0.5)
 		for t in o.texts:
 			var hot: bool = o.id == _hot or o.id == _down
-			if o.id == "new" and _sure:
-				k.row(Words.t("Wirklich neu?"), t.x, t.y, t.size * 1.2, t.size, 600, Kit.CELL, t.al, t.gap)
+			if o.id == _sure:
+				var ask := Words.t(SURE[o.id][0])
+				var fs := pages.fit(ask, o.r.size.x - 6, t.size, 11.5)
+				k.row(ask, t.x, t.y, t.size * 1.2, fs, 600, Kit.CELL, t.al, t.gap)
 				continue
 			k.row(t.t, t.x, t.y, t.size * 1.2, t.size, 600, Kit.CORE if hot else Kit.PRINT, t.al, t.gap)
 			if t.sub:
@@ -955,7 +961,7 @@ func _hit(p: Vector2) -> String:
 func press(id: String, linked := false) -> void:
 	if busy or mode == "game" or mode == "start":
 		return
-	if id == "sound" or id == "music":
+	if id in ["sound", "music", "buzz"]:
 		host.set_option(id, not pages.get(id))
 		pages.set(id, host.progress.get_option(id))
 		clicked.emit(170.0, 0.35)
@@ -963,6 +969,9 @@ func press(id: String, linked := false) -> void:
 			if o.id == id:
 				o.on = pages.get(id)
 		_light(_now(mode, _page.d))
+		if id == "buzz" and pages.buzz:          # zur Probe, der Motor im Bild läuft mit
+			_page.d.turned = _page.age
+			ticked.emit(60, 0.8)
 		return
 	if id == "zero":
 		_center()
@@ -1000,11 +1009,11 @@ func press(id: String, linked := false) -> void:
 		_shake(id)
 		_label(Words.t("Öffnet sich nach Level %s", [pages.levels.size()]), true)
 		return
-	if id == "new" and not _sure:                # eine offene Runde geht verloren, darum einmal nachfragen
-		_sure = true
+	if id != _sure and (id == "new" or (mode == "pause" and SURE.has(id) and host.at_stake())):    # etwas geht verloren, darum einmal nachfragen
+		_sure = id
 		clicked.emit(170.0, 0.3)
 		_page.over.queue_redraw()
-		_label(Words.t("Die offene Runde endet"), true)
+		_label(Words.t(SURE[id][1]), true)
 		return
 	var row := id.begins_with("c") and id.substr(1).is_valid_int()
 	busy = true

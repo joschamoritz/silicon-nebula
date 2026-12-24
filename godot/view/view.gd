@@ -17,6 +17,7 @@ const DOCK := 0.22
 const GRIP := [0.26, 0.44]
 const PINS := [0.52, 0.62, 0.72]
 const LAMP := 1.45
+const LINK := Vector2(0.62, 0.05)  ## Bahn um die Scheibe vor dem Weiterspielen: Radius und Breite
 const REV := 0.4                  ## s, so lange läuft der Lüfter nach einem Verlust wieder an
 ## Abschalten im letzten Level: Der Schalter dreht, dann geht den Teilen der Strom aus wie an den anderen Zielen, nur langsamer, zuletzt dem Kern
 const OFF_DOCK := 0.35
@@ -61,6 +62,8 @@ var _gone := 0.0
 var _spin := 0.0
 var _turn := 0.5               # Drehung in rad/s; das Tempo zeigt vor allem der Wischer, sonst flimmern die Flügel
 var _blur := 0.0               # Anteil des Wischers, 0 = einzelne Flügel
+var _link := {}                 ## Bahnen vor dem Weiterspielen: t und Dauer all
+var _link_pen: Pen
 var _wake := 9.0               # Zeit seit dem Einsetzen einer neuen Scheibe
 var _kick := {}
 var _arrive := {}
@@ -269,7 +272,35 @@ func event(e: Dictionary) -> void:
 		"won": _seat = {"x": g.x, "y": g.y, "t": 0.0}
 
 
-func draw_frame(dt: float) -> void:
+## Nach der Pause: Der Lüfter läuft neu an, zwei Lichtbahnen schließen sich um die Scheibe. Sind sie zu, geht es los
+func ready_up(secs: float) -> void:
+	if g.state != "play":
+		return
+	_link = {"t": 0.0, "all": secs}
+	if not _link_pen:
+		_link_pen = Pen.make(self, 99, _draw_link)
+	if not Kit.calm:
+		_wake = REV - secs           # volle Drehzahl genau zum Losfahren
+		_turn = 0.0
+		_blur = 0.0
+		cues.append({"type": "anlauf"})
+
+
+func _draw_link() -> void:
+	if not _link:
+		return
+	var start: float = _link.all * 0.3        # so lange liegt das Menü noch darüber
+	var u := clampf((_link.t - start) / (_link.all - start), 0.0, 1.0)
+	var a := 1.0 - _ramp(_link.all, _link.all + 0.25, _link.t)
+	var way := PI if Kit.calm else PI * u
+	if Kit.calm:
+		a *= u
+	for w in [[3.2, 0.16], [1.0, 1.0]]:
+		_link_pen.ring(g.x, g.y, LINK.x, Color(BONE, a * w[1]), LINK.y * w[0], PI / 2 - way, PI / 2 + way)
+
+
+## own: eigene Zeit der Scheibe, wenn der Rest steht
+func draw_frame(dt: float, own := -1.0) -> void:
 	for l in layers.values():
 		l.clear()
 	var done := 0.0                       # Zeit seit dem Ziel
@@ -298,7 +329,12 @@ func draw_frame(dt: float) -> void:
 	if nr == TALE:
 		_tell(dt)
 	_move_camera(dt, pos, off)
-	_draw_disc(dt, pos, speed, off, slow)
+	_draw_disc(dt if own < 0.0 else own, pos, speed, off, slow)
+	if _link:
+		_link.t += dt if own < 0.0 else own
+		_link_pen.refresh()
+		if _link.t > _link.all + 0.3 or g.state != "play":
+			_link = {}
 	_draw_parts(dt, pos)
 	machines.draw_frame(dt, pos, quiet > REST_OFF[0])
 	_praise.draw_frame(dt)
