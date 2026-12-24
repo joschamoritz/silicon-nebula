@@ -7,9 +7,11 @@ extends Control
 signal clicked(freq: float, loud: float)       ## Tastenton
 signal ticked(ms: int, power: float)           ## feines Ticken in der Hand
 
-const CAP := {"start": "Los", "tilt": "Neigen", "finger": "Finger", "zero": "Nullpunkt setzen", "back": "Zurück", "play": "Weiter|Pause", "next": "Weiter|nächstes", "again": "Nochmal", "levels": "Level wählen",
+const CAP := {"start": "Los", "tilt": "Neigen", "finger": "Finger", "zero": "Nullpunkt setzen", "ready": "Weiter|nächstes", "done": "Zurück", "back": "Zurück", "play": "Weiter|Pause", "next": "Weiter|nächstes", "again": "Nochmal", "levels": "Level wählen",
 	"begin": "Los", "goon": "Weiter|Pause", "resume": "Weiter|Pause", "anew": "Noch einmal", "onward": "Weiter|nächstes"}
 const TRAVEL := 70.0
+const ROLL := 0.32             ## so lange rollt die Kugel nach dem Setzen in die Mitte
+const SAID := 1.6              ## so lange steht „Gesetzt“ da
 const DR := Pages.DR
 
 ## Eine gezeichnete Seite: zwei ruhende Bilder, dazwischen der Strom, darüber Tasten und Schrift
@@ -24,6 +26,8 @@ class Page extends Node2D:
 	var rec := []              ## Schmuckbahnen, auf denen Signale laufen dürfen
 	var sigs := []             ## laufende Signale
 	var age := 0.0
+	var since := 9.0           ## Sekunden seit dem Setzen des Nullpunkts
+	var roll := Vector2.ZERO   ## Lage der Kugel, bevor er gesetzt wurde
 	var read: Reader
 	var flow: Node2D
 	var over: Node2D
@@ -352,6 +356,8 @@ func _now(m: String, d: Dictionary) -> Array:
 		return ["sound", "music", "control"].filter(func(i): return pages.tilt if i == "control" else pages.get(i))
 	if m == "levels":
 		return ["L%d" % pages.sel]
+	if m == "zero":
+		return ["auf", "zu"] if pages.zeroed else ["auf"]
 	return [d.main]
 
 
@@ -600,10 +606,23 @@ func _draw_over(p: Page) -> void:
 	if p.read and p.read.most > 0:
 		var b := p.read.ball()
 		k.put("kugel", b.x, b.y, 0.42)
-	if p.name_ == "zero":
-		var v: Vector2 = host.tilt_vec()
-		var b: Vector2 = pages.ball.p + v * pages.ball.g * 0.36
-		k.put("kugel", b.x, b.y, pages.ball.g / 210.0)
+	if p.d.get("ball"):
+		_draw_ball(p)
+
+
+## Die Kugel folgt der Neigung. Nach dem Setzen rollt sie in die Mitte, und das kleine Achteck leuchtet kurz auf
+func _draw_ball(p: Page) -> void:
+	var b: Dictionary = p.d.ball
+	var a := clampf((p.since - 0.22) / 0.1, 0, 1) * clampf((1.4 - p.since) / 0.4, 0, 1)
+	if a > 0:
+		var ring := Kit.shut(Kit.oct(b.p, b.g * (0.18 if b.mini else 0.12)))
+		k.line(ring, Color(1.0, 0.604, 0.071, 0.3 * a), 7.0 if b.mini else 12.0)
+		k.line(ring, Color(Kit.CELL, a), 2.2 if b.mini else 3.6)
+		k.line(ring, Color(Kit.CORE, a), 0.8 if b.mini else 1.2)
+	var u := 1.0 if Kit.calm else minf(1, p.since / ROLL)
+	var v: Vector2 = host.tilt_vec() + p.roll * (1 - u) * (1 - u) * (1 - 2.2 * u)
+	var at: Vector2 = b.p + v * b.g * 0.36
+	k.put("kugel", at.x, at.y, b.g / (128.0 if b.mini else 210.0))
 
 
 ## Steuerung: Der Sensor kippt kurz, danach streicht ein Lichtpunkt über die Tastfläche. Alle 8 Sekunden
@@ -942,6 +961,9 @@ func press(id: String, linked := false) -> void:
 				o.on = pages.get(id)
 		_light(_now(mode, _page.d))
 		return
+	if id == "zero":
+		_center()
+		return
 	if id == "control" and pages.tilt:
 		host.set_option("control", false)
 		clicked.emit(170.0, 0.35)
@@ -985,12 +1007,36 @@ func press(id: String, linked := false) -> void:
 	busy = true
 	_boost = 1.6
 	clicked.emit(95.0, 0.5)
-	if mode != "settings" and mode != "levels":
+	if not mode in ["settings", "levels", "zero"]:
 		_light([id])
 	_page.lit["x-" + ("c" if row else id)] = 0.0      # bis zum Rand, dort übernimmt die nächste Seite
 	_pressed[id] = true
 	await get_tree().create_timer(0.04 if Kit.calm else 0.16 if linked or row else 0.38).timeout
 	await _act(id)
+	busy = false
+
+
+## Setzt den Nullpunkt sofort beim Tipp, die Seite bleibt offen
+func _center() -> void:
+	var p := _page
+	p.roll = host.tilt_vec()
+	p.since = 0.0
+	host.set_zero()
+	clicked.emit(95.0, 0.5)
+	_boost = 1.6
+	for o in p.d.items:
+		if o.id == "zero" and o.texts:
+			o.texts[0].t = Words.t("Gesetzt")
+	if mode != "zero":
+		return
+	pages.zeroed = true
+	for o in p.d.items:
+		o.on = true
+	p.d.main = pages.zero_out
+	_light(_now(mode, p.d))
+	_label(Words.t(CAP[p.d.main]))
+	busy = true                    # ein schneller Doppeltipp auf den Lüfter verlässt die Seite nicht
+	await get_tree().create_timer(0.35).timeout
 	busy = false
 
 
@@ -1017,15 +1063,18 @@ func _act(id: String) -> void:
 			_from_settings = _from_settings or id == "control"
 			var ok: bool = await host.enable_tilt()
 			host.set_option("control", ok)
+			pages.zeroed = false
+			pages.zero_out = "done" if _from_settings else "ready"
 			show_page("zero" if ok else "none")
 		"finger":
 			host.set_option("control", false)
 			_after()
-		"zero":
-			host.set_zero()
+		"ready", "done":
 			_after()
 		"rezero":
 			_from_settings = true
+			pages.zeroed = true
+			pages.zero_out = "done"
 			show_page("zero")
 		"back":
 			show_page({"settings": _back_to, "info": "settings", "parts": "info", "text": pages.text_from}[mode])
@@ -1277,6 +1326,15 @@ func _process(delta: float) -> void:
 	if not p:
 		return
 	p.age += dt
+	if p.d.get("ball"):
+		var was := p.since
+		p.since += dt
+		if was <= ROLL * 0.45 and p.since > ROLL * 0.45:
+			clicked.emit(380.0, 0.18)
+		if was < SAID and p.since >= SAID:
+			for o in p.d.items:
+				if o.id == "zero" and o.texts:
+					o.texts[0].t = Words.t(o.then)
 	for id in p.lit.keys():
 		p.lit[id] = 1.0 if Kit.calm else minf(1, p.lit[id] + dt / 0.34 * (-1 if p.out.has(id) else 1))
 		if p.lit[id] < 0:
@@ -1284,7 +1342,7 @@ func _process(delta: float) -> void:
 			p.out.erase(id)
 			continue
 		p.dots[id] = fposmod(p.dots.get(id, 0.0) + dt / 2.6, 1.0)
-	var moved := p.name_ == "zero" or (p.d.has("sensor") and not Kit.calm) or p.d.has("alive")
+	var moved: bool = not p.d.get("ball", {}).is_empty() or (p.d.has("sensor") and not Kit.calm) or p.d.has("alive")
 	if p.read and p.read.at != p.get_meta("at", -1.0):
 		p.set_meta("at", p.read.at)
 		moved = true

@@ -161,6 +161,7 @@ func _run(size: Vector2i) -> void:
 	_check(_menu.mode == "pause" and not _main.playing, "App-Wechsel hält das Spiel an")
 	await _leave()
 	_check(_menu.mode == "pause", "App-Wechsel im Menü ändert nichts")
+	await _center_in("pause")
 	var rim: Vector2 = _main.edges
 	_main.edges = Vector2(47, 20)
 	await _press("play")
@@ -195,9 +196,42 @@ func _run(size: Vector2i) -> void:
 	_menu.end({"won": true, "cells": 27, "lost": 1, "now": [true, true, false]})
 	await _wait(1.4)
 	await _shot("aus")
-	_menu.show_page("zero")
-	await _wait(1.4)
-	await _shot("nullpunkt")
+	_main.run = null
+	_menu.pages.run = {"stage": 3, "lives": 2}
+	await _center_in("hold")
+	# Erster Start: Der Lüfter setzt erst, ein schneller zweiter Tipp verlässt die Seite nicht
+	Input.set_gravity(Vector3(3, -5, -6))
+	_menu.show_page("setup")
+	await _wait(1.0)
+	_menu.press("tilt")
+	await _wait(2.0)
+	await _expect("zero")
+	_menu.press(_menu._page.d.main)
+	await _wait(0.1)
+	_menu.press(_menu._page.d.main)
+	await _shot("rollt")
+	_check(_menu.mode == "zero" and _main.tilt_vec() == Vector2.ZERO, "Setzen bleibt auf der Seite")
+	await _wait(0.5)
+	await _shot("gesetzt")
+	Input.set_gravity(Vector3(-3, -4, -7))
+	await _wait(1.6)
+	_check(_main.tilt_vec().length() > 0.3, "die Kugel folgt der Neigung")
+	await _shot("neu-setzen")
+	await _tap(_spot("zero"))
+	await _wait(0.6)
+	_check(_menu.mode == "zero" and _main.tilt_vec() == Vector2.ZERO, "Setzen geht noch einmal")
+	_menu.press(_menu._page.d.main)
+	await _wait(1.8)
+	await _expect("levels")
+	_menu.press("set")
+	await _wait(1.8)
+	await _press("rezero")
+	await _expect("zero")
+	_check(_menu._page.d.main == "done", "aus den Einstellungen führt der Lüfter zurück")
+	_menu.press("done")
+	await _wait(1.8)
+	await _expect("settings")
+	_main.tilt_on = false
 	_menu.show_page("levels")
 	await _wait(1.4)
 	# Speicher und das letzte Level werden fertig: jeder Ablauf läuft genau einmal
@@ -234,6 +268,27 @@ func _wait(sec: float) -> void:
 func _check(ok: bool, what: String) -> void:
 	print(("gut     " if ok else "FEHLER  ") + what)
 	_bad += 0 if ok else 1
+
+
+## Nullpunkt in der Pause: ein Tipp setzt ihn, die Seite bleibt offen
+func _center_in(m: String) -> void:
+	_menu.show_page(m)
+	_check(not _menu._page.d.items.any(func(o): return o.id == "zero"), "ohne Neigen keine Taste „Nullpunkt“")
+	Input.set_gravity(Vector3(3, -4, -7))
+	_main._zero = Vector2.ZERO
+	_main.tilt_on = true
+	_menu.show_page(m)
+	await _wait(1.5)
+	_check(_main.tilt_vec().length() > 0.3, "die Lage ist verschoben %s" % _main.tilt_vec())
+	await _shot(m + "-schief")
+	await _tap(_spot("zero"))
+	await _wait(0.6)
+	_check(_menu.mode == m and _main.tilt_vec() == Vector2.ZERO, "Nullpunkt sitzt, die Seite bleibt offen: " + m)
+	await _shot(m + "-gesetzt")
+	Input.set_gravity(Vector3.ZERO)
+	_main.tilt_on = false
+	_menu.show_page(m)
+	await _wait(1.0)
 
 
 ## Anruf oder App-Wechsel
@@ -285,11 +340,12 @@ func _ports() -> void:
 	var pages := _menu.pages
 	var was := [pages.text, pages.text_from]
 	pages.result = {"won": true, "cells": 9, "lost": 1, "now": [true, false, false]}
-	for q in [["setup", "x-tilt", "zero"], ["setup", "x-finger", "levels"], ["setup", "x-tilt", "none"], ["none", "x-finger", "levels"], ["zero", "x-zero", "levels"],
-			["zero", "x-zero", "settings"], ["levels", "x-set", "settings"], ["pause", "x-set", "settings"], ["end", "x-levels", "levels"], ["settings", "x-info", "info"],
+	for q in [["setup", "x-tilt", "zero"], ["setup", "x-finger", "levels"], ["setup", "x-tilt", "none"], ["none", "x-finger", "levels"], ["zero", "x-ready", "levels"],
+			["zero", "x-done", "settings"], ["levels", "x-set", "settings"], ["pause", "x-set", "settings"], ["end", "x-levels", "levels"], ["settings", "x-info", "info"],
 			["info", "x-parts", "parts"], ["info", "x-godot", "text"], ["info", "x-sora", "text"], ["parts", "x-c", "text"]]:
 		pages.text = "0" if q[0] == "parts" else "godot"
 		pages.text_from = q[0]
+		pages.zero_out = q[1].trim_prefix("x-")
 		var ends: Array = pages.build(q[0]).wires.filter(func(w): return w.id == q[1]).map(func(w): return w.p[-1])
 		var starts: Array = pages.build(q[2]).wires.filter(func(w): return w.id == "in").map(func(w): return w.p[0])
 		_check(ends.size() == 1 and ends[0].x == pages.vw + 8 and starts.any(func(v): return v.x == -8 and absf(v.y - ends[0].y) < 0.01), "Naht %s > %s" % [q[0], q[2]])

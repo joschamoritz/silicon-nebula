@@ -36,7 +36,8 @@ var music := true
 var tilt := false
 var text := "godot"            ## offener Lizenztext: godot, sora oder die Nummer einer Komponente
 var text_from := "info"
-var ball := {}                 ## Libelle: Mitte und Größe, wenn die Nullpunktseite offen ist
+var zeroed := false            ## Der Nullpunkt gilt, die Nullpunktseite darf verlassen werden
+var zero_out := "ready"        ## Lüfter der Nullpunktseite danach: „ready“ geht weiter, „done“ zurück zu den Einstellungen
 var _halo := Kit.radial([[0.0, "ff961457"], [0.1, "ff961457"], [1.0, "ff8c0a00"]])
 var _shade := Kit.radial([[0.0, "000000ff"], [0.72, "000000cc"], [1.0, "00000000"]])
 var _steel := GradientTexture2D.new()
@@ -343,6 +344,35 @@ func _setup(none: bool) -> Dictionary:
 
 
 # ---------------------------------------------------------------- Nullpunkt: gefräste Libelle mit Stahlkugel
+## Ein Tipp auf die Mulde setzt den Nullpunkt, die Seite bleibt offen. mini: kleine Mulde in der Pause
+func _dish(x: float, y: float, g: float, mini_ := false) -> void:
+	var c := g / 2
+	k.nine("fraese", x - c, y - c, g, g, g / (170.0 if mini_ else 230.0))
+	for q in [[0.66, 1.0, 0.65], [0.36, 1.8, 1.0]] if mini_ else [[0.74, 1.4, 0.6], [0.5, 1.4, 0.75], [0.24, 3.0, 1.0]]:
+		k.trace(Kit.shut(Kit.oct(V(x, y), c * q[0])), q[1], q[2])
+	for q in [V(1, 0), V(-1, 0), V(0, 1), V(0, -1)]:
+		k.trace([V(x, y) + q * c * (0.44 if mini_ else 0.3), V(x, y) + q * c * (0.72 if mini_ else 0.86)], 1.0 if mini_ else 1.5)
+	for i in 0 if mini_ else 4:
+		var a := i * PI / 2 + PI / 4
+		k.put("punkt", x + cos(a) * c * 0.62, y + sin(a) * c * 0.62, 1.2)
+
+
+## Taste mit kleiner Mulde zwischen den beiden Bausteinen der Pause, nur bei Steuerung durch Neigen
+func _middle() -> Dictionary:
+	var h := 100.0 if small() else 118.0
+	var y := low() - h / 2 - 2
+	var mw := minf(112, (vw - 118) / 2 - 10)
+	var w := minf(mw, vw - 36 - 2 * mw - 16)
+	var x := vw / 2
+	var foot := 31.0 if small() else 36.0
+	var g := minf(w - 16, h - foot - 14)
+	var at := V(x, y - h / 2 + 9 + g / 2)
+	return {"ball": {"p": at, "g": g, "mini": true}, "item": btn("zero", x - w / 2, y - h / 2, w, h, [], [tx("Nullpunkt", "", 0, h - foot, w, 0.5, true)], {"then": "Nullpunkt"}),
+		"high": func():
+			k.nine("modul", x - w / 2, y - h / 2, w, h, 0.8)
+			_dish(at.x, at.y, g, true)}
+
+
 func _zero() -> Dictionary:
 	var ct := top0() + (34 if small() else 46)
 	var cb := low()
@@ -351,28 +381,22 @@ func _zero() -> Dictionary:
 	var y := ct + g / 2 + maxf(0, (cb - ct - 78 - g) * 0.42)
 	var py := minf(cb - 34, y + g / 2 + 58 + maxf(0, (cb - ct - 78 - g) * 0.2))
 	var free := py - y - g / 2
-	ball = {"p": V(x, y), "g": g}
+	var end := minf(cb - 10, py - 46) if vw < 350 else cb - 10
 	return {
-		"main": "zero", "head": ["Halte das Gerät bequem", "So liegt die Scheibe später still."],
-		"wires": [{"id": "zero", "p": [V(x, DY - DR + 4), V(x, y + g / 2 - 6)]}, via_disc(), from_disc("zero")],
+		"ball": {"p": V(x, y), "g": g, "mini": false},
+		"main": zero_out if zeroed else "zero", "head": ["Halte das Gerät bequem", "So liegt die Scheibe später still."],
+		"wires": [{"id": "auf", "p": [V(x, DY - DR + 4), V(x, py + 13)]}, {"id": "zu", "p": [V(x, py - 13), V(x, y + g / 2 - 6)]}, via_disc(), from_disc(zero_out)],
 		"low": func():
 			rail(2, x - 34)
 			rail(x + 34, vw - 9, true, false)
 			for q in [-1, 1]:
 				k.bundle([V(x + q * (g / 2 - 4), y - g * 0.18), V(x + q * (g / 2 + 22), y - g * 0.18), V(x + q * (g / 2 + 22), y - g * 0.44)], 5, {"r": 12.0, "ve": 1})
-				k.bundle([V(x + q * (g / 2 - 4), y + g * 0.2), V(x + q * (g / 2 + 26), y + g * 0.2), V(x + q * (g / 2 + 26), cb - 10)], 6, {"r": 16.0, "ve": 1})
+				k.bundle([V(x + q * (g / 2 - 4), y + g * 0.2), V(x + q * (g / 2 + 26), y + g * 0.2), V(x + q * (g / 2 + 26), end)], 6, {"r": 16.0, "ve": 1})
 			if free > 70:
 				k.vias(x - 96, py - 14, 4, 4)
 			corners(),
 		"high": func():
-			k.nine("fraese", x - g / 2, y - g / 2, g, g, g / 230)
-			for q in [[0.74, 1.4, 0.6], [0.5, 1.4, 0.75], [0.24, 3.0, 1.0]]:
-				k.trace(Kit.shut(Kit.oct(V(x, y), g / 2 * q[0])), q[1], q[2])
-			for q in [V(1, 0), V(-1, 0), V(0, 1), V(0, -1)]:
-				k.trace([V(x, y) + q * g * 0.15, V(x, y) + q * g * 0.43], 1.5)
-			for i in 4:
-				var a := i * PI / 2 + PI / 4
-				k.put("punkt", x + cos(a) * g * 0.31, y + sin(a) * g * 0.31, 1.2)
+			_dish(x, y, g)
 			k.put("loch", x, py, 0.95)
 			if free > 70:
 				k.fill(x - 128, y + g / 2 + 22, 96, free - 44, 1)
@@ -380,9 +404,9 @@ func _zero() -> Dictionary:
 				k.fill(x - 128, py + 22, 100, cb - py - 26, 6)
 				k.fill(x + 34, py + 30, 96, cb - py - 34, 3)
 			if y - g / 2 - ct > 16:
-				k.fill(x - 90, y - g / 2 - 34, 180, 27, 0)
-			k.put("lot", x, py, 0.95),
-		"items": [btn("zero", x - 32, py - 28, minf(vw / 2 + 20, 214), 56, [], [tx("Wie du es", "", 66, 11, 130, 0, true), tx("jetzt hältst", "", 66, 11 + (16.2 if small() else 16.8), 130, 0, true)])]}
+				k.fill(x - 90, y - g / 2 - 34, 180, 27, 0),
+		"items": [btn("zero", x - g / 2, y - g / 2, g, g),
+			btn("zero", x - 32, py - 28, minf(vw / 2 + 20, 214), 56, [["lot", 32, 28, 0.95]], [tx("Neu setzen" if zeroed else "Setzen", "so wie jetzt", 66, 7, 130)], {"on": zeroed, "then": "Neu setzen"})]}
 
 
 # ---------------------------------------------------------------- Level: fünf Kapitel an einer Hauptleitung vom Lüfter zum Prozessor
@@ -859,7 +883,7 @@ func _loop(m: String) -> Dictionary:
 			return _panel({"main": "onward", "head": [Words.t("Etappe %s geschafft", [run.stage]), "Ohne Verlust: Eine Scheibe ist zurück." if run.back else ""], "name": "Punkte gesamt",
 				"from": run.points - run.won, "to": run.points, "lives": run.lives, "back": run.back, "cols": [["+" + number(run.won), "Diese Etappe"], [str(run.cells), "Zellen"]]})
 		"hold":
-			return _panel({"main": "resume", "head": ["Pause", ""], "name": "Etappe", "big": str(run.stage), "lives": run.lives, "fresh": true})
+			return _panel({"main": "resume", "head": ["Pause", ""], "name": "Etappe", "big": str(run.stage), "lives": run.lives, "fresh": true, "mid": _middle() if tilt else {}})
 		"over":
 			return _panel({"main": "anew", "head": ["Runde zu Ende", "Das ist dein neuer Bestwert." if run.record else ""], "name": "Punkte", "from": 0, "to": run.points, "lives": 0, "lamp": run.record,
 				"cols": [[str(run.done), "Abschnitte"], [str(run.cells), "Zellen"], [number(run.best), "Bestwert|kurz"]]})
@@ -872,7 +896,7 @@ func _loop(m: String) -> Dictionary:
 
 
 ## Tafel, um die die Hauptleitung als geschlossene Schleife zum Lüfter zurückläuft.
-## q: main, head, name, from und to (Zählwerk) oder big, lives, back (eine Scheibe kommt zurück), cols [[Wert, Name]], fresh (Taste „Neue Runde“), lamp
+## q: main, head, name, from und to (Zählwerk) oder big, lives, back (eine Scheibe kommt zurück), cols [[Wert, Name]], fresh (Taste „Neue Runde“), lamp, mid (Taste „Nullpunkt“)
 func _panel(q: Dictionary) -> Dictionary:
 	var f := _foot(q.get("fresh", false))
 	var sm := small()
@@ -900,8 +924,9 @@ func _panel(q: Dictionary) -> Dictionary:
 	var sw := iw / maxf(1, cols.size())
 	var disc := func(i: int) -> Vector2: return V(cx + cw - m - 14 - (2 - i) * 32, ko - 1)
 	var back: bool = q.get("back", false)
+	var mid: Dictionary = q.get("mid", {})
 	var out := {
-		"main": q.main, "title": true, "head": q.head, "items": f.items,
+		"ball": mid.get("ball", {}), "main": q.main, "title": true, "head": q.head, "items": f.items + ([mid.item] if mid else []),
 		"wires": [{"id": q.main, "p": [V(vw / 2 - 7, DY - DR + 4), V(vw / 2 - 7, lu), V(12, lu), V(12, lo), V(vw - 12, lo), V(vw - 12, lu), V(vw / 2 + 7, lu), V(vw / 2 + 7, DY - DR + 4)]}] + f.wires,
 		"low": func():
 			f.low.call()
@@ -932,7 +957,9 @@ func _panel(q: Dictionary) -> Dictionary:
 				var fs := fit(cols[i][0], sw - (14 if i else 8), 18, 13)
 				k.row(cols[i][0], x, sy, fs * 1.15, fs, 700, Kit.PRINT, 0, -0.03)
 				k.row(Words.t(cols[i][1]), x, sy + fs * 1.15 + 2, 16, 12.5, 400, Kit.MATT)
-			f.high.call()}
+			f.high.call()
+			if mid:
+				mid.high.call()}
 	if not big:
 		out.count = [Rect2(ix, wy, iw, wh), q.from, q.to]
 	if q.get("lamp"):                                # neuer Bestwert: leuchtet erst, wenn die letzte Walze eingerastet ist
@@ -1012,7 +1039,7 @@ func _settings() -> Dictionary:
 
 
 # ---------------------------------------------------------------- Unterteil von Pause und Levelende
-func _trio(next: String) -> Dictionary:
+func _trio(next: String, mid := {}) -> Dictionary:
 	var cb := low()
 	var h := 100.0 if small() else 118.0
 	var mw := minf(112, (vw - 118) / 2 - 10)
@@ -1029,7 +1056,9 @@ func _trio(next: String) -> Dictionary:
 	var items := [
 		btn("again", xl - mw / 2, y - h / 2, mw, h, [], [tx("Nochmal", "", 0, ty, mw, 0.5, true)]),
 		btn("levels", xr - mw / 2, y - h / 2, mw, h, [], [tx("Level|viele", "", 0, ty, mw, 0.5, true)])]
-	if next:
+	if mid:
+		items.append(mid.item)
+	elif next:
 		items.append(btn(next, vw / 2 - 40, y - h / 2, 80, h, [["zuh", 40, h / 2, 0.92]]))
 	items.append(pin("again", V(xl, DY)))
 	items.append(pin("levels", V(xr, DY)))
@@ -1038,14 +1067,17 @@ func _trio(next: String) -> Dictionary:
 			k.nine("modul", x - mw / 2, y - h / 2, mw, h, 0.8)
 		k.put("zNochmal", xl, y - 12, 1.05)
 		k.put("zLevel", xr, y - 12, 1.05)
-		if next:
+		if mid:
+			mid.high.call()
+		elif next:
 			k.put("offenh", vw / 2, y, 0.92)
 		k.put("loch", xl, DY, 0.62)
 		k.put("loch", xr, DY, 0.62)}
 
 
 func _halt() -> Dictionary:
-	var t := _trio("play")
+	var mid := _middle() if tilt else {}
+	var t := _trio("play", mid)
 	var ct := top0() + (34 if small() else 46)
 	var room: float = t.top - ct
 	var ch := minf(room - (76 if room > 300 else 22), 290)
@@ -1057,7 +1089,7 @@ func _halt() -> Dictionary:
 		if w.get("quiet"):
 			w.p[1] = V(vw / 2, b - 6)
 	return {
-		"main": "play", "head": ["Pause", ""], "wires": t.wires + [from_pad("set")], "items": t.items + [settings_button()],
+		"ball": mid.get("ball", {}), "main": "play", "head": ["Pause", ""], "wires": t.wires + [from_pad("set")], "items": t.items + [settings_button()],
 		"low": func():
 			rail(22, vw - 172, true)
 			if gap > 60:
