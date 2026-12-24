@@ -8,7 +8,7 @@ const ML := 7.0                ## Rand, an dem die Anschlüsse zu den Nachbarsei
 const STAR := ["Ziel erreicht", "alle Zellen", "ohne Verlust"]
 const WALLS := "#TtUV[]{}MWXFfRQ137982 "
 const GAP := 4                 ## Felder zwischen zwei Bahnen des Levelbilds
-const ZONES := [["Kartenrand", 1, 3], ["Signalwege", 4, 6], ["Speicher", 7, 8], ["Kühlung und Strom", 9, 12], ["Kern", 13, 15]]
+const ZONES := [["Kartenrand", 1, 3], ["Signalwege", 4, 6], ["Speicher", 7, 9], ["Kühlung und Strom", 10, 13], ["Kern", 14, 16]]
 const ZONE_TONE := [294, 330, 370, 440, 494]
 
 var k: Kit
@@ -22,6 +22,8 @@ var level := 1
 var was := 0                   ## Level, bei dem der Strom zuletzt lag, 0: Seite noch nicht gesehen
 var seen := 0                  ## nächstes Level beim letzten Blick auf die Seite
 var result := {}
+var round := {"best": 0, "far": 0, "open": {}}    ## Endlosrunde: Bestwert, weiteste Runde, wartende Runde mit stage, points, lives
+var run := {}                  ## Stand der laufenden Etappe oder Ergebnis der Runde
 var sound := true
 var music := true
 var tilt := false
@@ -32,6 +34,7 @@ var _halo := Kit.radial([[0.0, "ff961457"], [0.1, "ff961457"], [1.0, "ff8c0a00"]
 var _shade := Kit.radial([[0.0, "000000ff"], [0.72, "000000cc"], [1.0, "00000000"]])
 var _steel := GradientTexture2D.new()
 var _key := GradientTexture2D.new()
+var _full := GradientTexture2D.new()
 var _sweep := GradientTexture2D.new()
 var _shine := Kit.radial([[0.0, "ffa01e80"], [0.13, "ffa01e80"], [1.0, "ff8c0a00"]])
 var _warmth := Kit.radial([[0.0, "ffb02e66"], [1.0, "ffb02e00"]])
@@ -46,6 +49,10 @@ func _init() -> void:
 	_key.fill = GradientTexture2D.FILL_RADIAL
 	_key.fill_from = Vector2(0.38, 0.34)
 	_key.fill_to = Vector2(1.13, 0.34)
+	_full.gradient = Kit._ramp([[0.0, "fffbe8"], [0.22, "ffe39a"], [0.6, "e6b548"], [1.0, "b07f22"]])
+	_full.fill = GradientTexture2D.FILL_RADIAL
+	_full.fill_from = Vector2(0.35, 0.29)
+	_full.fill_to = Vector2(0.99, 0.29)
 	_sweep.gradient = Kit._ramp([[0.0, "ffffff00"], [0.5, "fffbe6cc"], [1.0, "ffffff00"]])
 	_sweep.width = 128
 	_sweep.height = 1
@@ -75,6 +82,7 @@ func build(m: String) -> Dictionary:
 		"levels": return _levels()
 		"settings": return _settings()
 		"pause": return _halt()
+		"round", "clear", "hold", "over": return _loop(m)
 	return _end()
 
 
@@ -371,7 +379,7 @@ func _zero() -> Dictionary:
 
 
 # ---------------------------------------------------------------- Level: fünf Kapitel an einer Hauptleitung vom Lüfter zum Prozessor
-func chapter(n: int) -> int:
+static func zone(n: int) -> int:
 	return ZONES.find_custom(func(z): return n >= z[1] and n <= z[2])
 
 
@@ -387,6 +395,36 @@ func up_next() -> int:
 func fresh() -> int:
 	var n := up_next()
 	return n if seen > 0 and n > seen else 0
+
+
+## Lötstelle, mit einem Verlauf gefüllt
+func _tin(p: Vector2, r: float, tex: Texture2D, a := 1.0) -> Array:
+	var o := Kit.oct(p, r)
+	k.c.draw_colored_polygon(k.pxs(o), Color(1, 1, 1, a), PackedVector2Array(o.map(func(v): return (v - p) / (2 * r) + V(0.5, 0.5))), tex)
+	return o
+
+
+## Errungenschaften am Rand der Lötstelle: drei Bahnen im Uhrzeigersinn ab oben, Ziel, alle Zellen, ohne Verlust
+func _wreath(p: Vector2, q: float, have: Array, gap := 0.17) -> void:
+	for i in 3:
+		var arc := []
+		for j in 65:
+			var a := -PI / 2 + i * TAU / 3 + lerpf(gap, TAU / 3 - gap, j / 64.0)
+			arc.append(p + Vector2.from_angle(a) * 17.6 * q / cos(fposmod(a + PI / 8, PI / 4) - PI / 8))
+		k.line(arc, Color("050607"), 6.4 * q)
+		k.line(arc, Kit.GOLD if have[i] else Color("3b3017"), 4.4 * q)
+		if have[i]:
+			k.line(arc.map(func(v): return v - V(0.5, 0.6)), Color("ffe39a"), 1.5 * q)
+
+
+## Lötstelle eines offenen Levels. Erst mit allen drei Errungenschaften ist sie ganz aus Gold
+func _spot(p: Vector2, q: float, stars: Array) -> void:
+	if stars.all(func(on): return on):
+		k.put("pad", p.x, p.y, q)
+		_tin(p, 19.5 * q, _full)
+	else:
+		k.put("padzu", p.x, p.y, q)
+		_wreath(p, q, stars)
 
 
 ## Schriftgröße, bei der t in die Breite passt
@@ -514,15 +552,15 @@ func _levels() -> Dictionary:
 	var by := func(i: int) -> float: return cb - bh * (i + 0.5)
 	var y0 := func(i: int) -> float: return by.call(i) - bh / 2 + 5
 	var h := bh - lh - 13
-	var pos := levels.map(func(l): return V(x0 + cell * (l.n - ZONES[chapter(l.n)][1] + 0.5), by.call(chapter(l.n))))
+	var pos := levels.map(func(l): return V(x0 + cell * (l.n - ZONES[zone(l.n)][1] + 0.5), by.call(zone(l.n))))
 	# Start am Rand des Lüfters, unter 45 Grad zur Hauptleitung, dann gerade nach oben
 	var u := vw / 2 - DR * 0.72
 	var root := [V(u, DY - DR * 0.7), V(bx, DY - DR * 0.7 - (u - bx))] if bx < u else [V(bx, DY - sqrt(maxf(0, DR * DR - pow(vw / 2 - bx, 2))) + 3)]
-	var way := func(n: int) -> Array: return Kit.bend(root + [V(bx, by.call(chapter(n))), pos[n - 1]], 7)
+	var way := func(n: int) -> Array: return Kit.bend(root + [V(bx, by.call(zone(n))), pos[n - 1]], 7)
 	var face := _shield(cy, cw, ch)
-	var mine := chapter(sel)
+	var mine := zone(sel)
 	var had := was if was > 0 else sel
-	var other := chapter(had) != mine
+	var other := zone(had) != mine
 	var neu := fresh()
 	var nx := up_next()
 	# Der Strom fließt ab dem Stück, das alter und neuer Weg gemeinsam haben, in derselben Zone zieht er sich auch zurück
@@ -530,7 +568,7 @@ func _levels() -> Dictionary:
 	var long := Kit.length(path)
 	var flow := {"q": path, "path": path, "from": long, "to": long, "wait": 0.56 if neu and had != sel else 0.0}
 	if other:
-		flow.from = Kit.length(root + [V(bx, by.call(mini(chapter(had), mine)))]) - 7
+		flow.from = Kit.length(root + [V(bx, by.call(mini(zone(had), mine)))]) - 7
 	elif had != sel:
 		flow.from = Kit.length(way.call(had))
 		if had > sel:
@@ -538,11 +576,14 @@ func _levels() -> Dictionary:
 		else:
 			flow.from = minf(long, flow.from)
 	var late: float = flow.wait + 0.25
+	var free := loop_open()
+	var last := V(x0 + cell * 3.5, by.call(ZONES.size() - 1))      # letzter Platz: die Endlosrunde
 	var items := [settings_button(), btn("start", 16, cy, cw, ch)]
 	for l in levels:
 		var p: Vector2 = pos[l.n - 1]
-		items.append(btn("L%d" % l.n, p.x - cell / 2, p.y - bh / 2, cell, bh, [["padring", cell / 2, bh / 2, pk]] if l.open else [], [],
-			{"num": l.n, "lock": not l.open, "on": l.n == sel, "k": pk, "next": l.n == nx, "fresh": l.n == neu}))
+		items.append(btn("L%d" % l.n, p.x - cell / 2, p.y - bh / 2, cell, bh, [["padring", cell / 2, bh / 2, pk]] if l.n == nx else [], [],
+			{"num": l.n, "part": l.open and not l.stars.all(func(on): return on) and l.n != nx, "lock": not l.open, "on": l.n == sel, "k": pk, "next": l.n == nx, "fresh": l.n == neu}))
+	items.append(btn("round", last.x - cell / 2, last.y - bh / 2, cell, bh))
 	return {
 		"main": "start", "head": ["Level|viele", ""], "wires": [via_disc(), from_pad("set")], "items": items, "flow": flow,
 		"tone": [587, 0.24, 0.92] if neu else [ZONE_TONE[mine], 0.12, 0.25] if other else [],
@@ -551,13 +592,14 @@ func _levels() -> Dictionary:
 			for i in ZONES.size():
 				k.pour(12, by.call(i) - bh / 2 + 1.5, vw - 24, bh - 3, 10)
 			var o := nx if nx else levels.size()
-			var top_: float = by.call(chapter(o))
+			var top_: float = by.call(zone(o))
 			k.trace([V(bx, top_), V(bx, cy + ch - 6)], 3.2, 1.0 if levels[-1].stars[0] else 0.42)
 			k.trace(root + [V(bx, top_)], 3.2)
 			for i in ZONES.size():
 				k.trace([V(bx, by.call(i)), pos[ZONES[i][2] - 1]], 2.4, 0.42)
 				if levels[ZONES[i][1] - 1].open:
 					k.trace([V(bx, by.call(i)), pos[clampi(o, ZONES[i][1], ZONES[i][2]) - 1]], 2.6)
+			k.trace([pos[-1], last], 2.4, 1.0 if free else 0.42)
 			corners(),
 		"high": func():
 			k.nine("kern", 16, cy, cw, ch, minf(0.8, ch / 200))
@@ -572,7 +614,11 @@ func _levels() -> Dictionary:
 				var p: Vector2 = pos[l.n - 1]
 				if l.n == nx and l.n != neu:
 					k.glow(_shine, p, 46 * pk)
-				k.put("pad" if l.open and l.n != neu else "padzu", p.x, p.y, pk)
+				if not l.open or l.n == nx:
+					k.put("padzu", p.x, p.y, pk)
+				else:
+					_spot(p, pk, l.stars)
+			_eight(last, pk, free)
 			k.put("loch", vw - 44, top0() + 15, 0.56),
 		"alive": func(age: float):
 			var t := 99.0 if Kit.calm or not other else age - late
@@ -582,10 +628,175 @@ func _levels() -> Dictionary:
 		"key": func(p: Vector2, q: float, a: float, halo: bool):    # leuchtende Taste
 			if halo:
 				k.glow(_shine, p, 46 * q, Color(1, 1, 1, a))
-			var o := Kit.oct(p, 19.5 * q)
-			var r := 19.5 * q
-			k.c.draw_colored_polygon(k.pxs(o), Color(1, 1, 1, a), PackedVector2Array(o.map(func(v): return (v - p) / (2 * r) + V(0.5, 0.5))), _key)
-			k.line(Kit.shut(o), Color(Color("fff6dc"), a), 1.1)}
+			k.line(Kit.shut(_tin(p, 19.5 * q, _key, a)), Color(Color("fff6dc"), a), 1.1),
+		"ring": func(p: Vector2, q: float, a: float):    # Rahmen der Wahl, lässt die Mitte frei
+			for w in [[24.5, 7.0, "050607"], [25.5, 3.2, "ffb02e"], [25.0, 0.9, "ffe9b8"]]:
+				k.line(Kit.shut(Kit.oct(p, w[0] * q)), Color(Color(w[2]), a), w[1] * q)}
+
+
+# ---------------------------------------------------------------- Endlosrunde: ein Platz hinter dem letzten Level und vier Tafeln mit Zählwerk
+func loop_open() -> bool:
+	return levels[-1].stars[0]
+
+
+## Liegende Acht als Leiterbahn
+static func _infinity(p: Vector2, q: float) -> Array:
+	var c := Curve2D.new()
+	for a in [[V(0, 0), V(-0.55, 0.78), V(0.55, -0.78)], [V(1.25, 0), V(0, -0.62), V(0, 0.62)], [V(0, 0), V(0.55, 0.78), V(-0.55, -0.78)], [V(-1.25, 0), V(0, -0.62), V(0, 0.62)], [V(0, 0), V(-0.55, 0.78), V(0, 0)]]:
+		c.add_point(p + a[0] * q, a[1] * q, a[2] * q)
+	return Array(c.tessellate(5, 2))
+
+
+## Der Platz im Levelmenü. Eine offene Runde lässt ihn leuchten, drei Punkte darunter zeigen ihre Scheiben
+func _eight(p: Vector2, q: float, free: bool) -> void:
+	var open: Dictionary = round.open
+	if free:
+		k.glow(_shine, p, (48 if open else 36) * q, Color(1, 1, 1, 1.0 if open else 0.5))
+	k.put("padzu", p.x, p.y, q)
+	if free and open:
+		k.line(Kit.shut(_tin(p, 19.5 * q, _key)), Color("fff6dc"), 1.1)
+	elif free:
+		_wreath(p, q, [true, true, true], 0.0)
+	k.line(_infinity(p, 9 * q), Color("8d9092") if not free else Color("201603") if open else Color("ffcf6b"), 2.5 * q)
+	for i in 3 if free and open else 0:
+		var d := p + V((i - 1) * 8, 25 * q + 4)
+		var on: bool = i < open.lives
+		k.dot(d, 2.85, Color("ffb02e") if on else Color("6d5522"))
+		k.dot(d, 1.95, Color("ffe2a0") if on else Color("08090a"))
+
+
+static func number(n: int) -> String:
+	var t := str(n)
+	for i in range(t.length() - 3, 0, -3):
+		t = t.insert(i, "," if Words.english else ".")
+	return t
+
+
+## Unterteil der Tafeln: links „Neue Runde“ oder Bestückung, rechts zurück zu den Leveln
+func _foot(fresh_: bool) -> Dictionary:
+	var cb := low()
+	var h := 100.0 if small() else 118.0
+	var mw := minf(112, (vw - 118) / 2 - 10)
+	var y := cb - h / 2 - 2
+	var xl := 18 + mw / 2
+	var xr := vw - 18 - mw / 2
+	var ty := h - (31 if small() else 36)
+	var wires := [{"id": "levels", "p": [V(vw / 2 + DR - 4, DY), V(xr, DY), V(xr, y + h / 2 - 4)]}]
+	var items := [btn("levels", xr - mw / 2, y - h / 2, mw, h, [], [tx("Level|viele", "", 0, ty, mw, 0.5, true)]), pin("levels", V(xr, DY))]
+	if fresh_:
+		wires.append({"id": "new", "p": [V(vw / 2 - DR + 4, DY), V(xl, DY), V(xl, y + h / 2 - 4)]})
+		items.append(btn("new", xl - mw / 2, y - h / 2, mw, h, [], [tx("Neue Runde", "", 0, ty, mw, 0.5, true)]))
+		items.append(pin("new", V(xl, DY)))
+	return {"top": cb - h - 4, "wires": wires, "items": items, "low": func():
+		if not fresh_:
+			k.pour(xl - mw / 2, y - h / 2, mw, h, 10),
+	"high": func():
+		if fresh_:
+			k.nine("modul", xl - mw / 2, y - h / 2, mw, h, 0.8)
+			k.put("zNochmal", xl, y - 12, 1.05)
+			k.put("loch", xl, DY, 0.62)
+		else:
+			k.fill(xl - mw / 2 + 8, y - h / 2 + 10, mw - 16, h - 20, 3)
+		k.nine("modul", xr - mw / 2, y - h / 2, mw, h, 0.8)
+		k.put("zLevel", xr, y - 12, 1.05)
+		k.put("loch", xr, DY, 0.62)}
+
+
+func _loop(m: String) -> Dictionary:
+	match m:
+		"clear":
+			return _panel({"main": "goon", "head": [Words.t("Etappe %s geschafft", [run.stage]), "Ohne Verlust: Eine Scheibe ist zurück." if run.back else ""], "name": "Punkte gesamt",
+				"from": run.points - run.won, "to": run.points, "lives": run.lives, "back": run.back, "cols": [["+" + number(run.won), "Diese Etappe"], [str(run.cells), "Zellen"]]})
+		"hold":
+			return _panel({"main": "resume", "head": ["Pause", ""], "name": "Etappe", "big": str(run.stage), "lives": run.lives, "fresh": true})
+		"over":
+			return _panel({"main": "anew", "head": ["Runde zu Ende", "Das ist dein neuer Bestwert." if run.record else ""], "name": "Punkte", "from": 0, "to": run.points, "lives": 0, "lamp": run.record,
+				"cols": [[str(run.done), "Abschnitte"], [str(run.cells), "Zellen"], [number(run.best), "Bestwert|kurz"]]})
+	var far := [Words.t("%s Abschnitt" if round.far == 1 else "%s Abschnitte", [round.far]), "Weiteste Runde"] if round.far else ["–", "Noch keine Runde gespielt"]
+	var open: Dictionary = round.open
+	if open:
+		return _panel({"main": "goon", "head": ["Idle Loop", Words.t("Deine Runde wartet vor Etappe %s.", [open.stage])], "name": "Punkte", "from": open.points, "to": open.points, "lives": open.lives, "fresh": true,
+			"cols": [[number(round.best), "Bestwert|kurz"], far] if round.best else []})
+	return _panel({"main": "begin", "head": ["Idle Loop", "Drei Scheiben je Runde. Etappe ohne Verlust: Eine kommt zurück."], "name": "Bestwert", "from": round.best, "to": round.best, "lives": 3, "cols": [far]})
+
+
+## Tafel, um die die Hauptleitung als geschlossene Schleife zum Lüfter zurückläuft.
+## q: main, head, name, from und to (Zählwerk) oder big, lives, back (eine Scheibe kommt zurück), cols [[Wert, Name]], fresh (Taste „Neue Runde“), lamp
+func _panel(q: Dictionary) -> Dictionary:
+	var f := _foot(q.get("fresh", false))
+	var sm := small()
+	var big: String = q.get("big", "")
+	var cols: Array = q.get("cols", [])
+	var rows := k.lines(Words.t(q.head[1]), sub_wide(), 14.0 if sm else 15.0, 400).size() if q.head[1] else 0
+	var r0 := 10.0 if sm else 15.0
+	var cx := 27.0
+	var cw := vw - 54
+	var l0: float = top0() + (32 if sm else 38) + rows * (19 if sm else 20.5) + (8 if sm else 16)
+	var room: float = f.top - l0 - 2 * r0 - (8 if sm else 14)
+	var ch := minf(room, 150.0 if big else (240.0 if vw > 410 else 226.0) if cols else 176.0)
+	var lo: float = l0 + minf(46, maxf(0, (room - ch) * 0.28))
+	var cy: float = lo + r0
+	var lu: float = cy + ch + r0
+	var m := 16.0 if cw < 240 else 20.0
+	var ix := cx + m
+	var iw := cw - 2 * m
+	var p := 13.0 if sm and ch < 190 else 19.0
+	var ko: float = cy + p + (12 if sm else 14)
+	var foot := 40.0 if cols else 0.0
+	var wy: float = ko + ((18.0 if sm else 22.0) if big else 25.0 if sm else 31.0)
+	var wh := minf(92.0 if big else 80.0, cy + ch - p - foot - ((13.0 if sm else 20.0) if cols else 0.0 if big else 8.0) - wy)
+	var sy: float = cy + ch - p - 36
+	var sw := iw / maxf(1, cols.size())
+	var disc := func(i: int) -> Vector2: return V(cx + cw - m - 14 - (2 - i) * 32, ko - 1)
+	var back: bool = q.get("back", false)
+	var out := {
+		"main": q.main, "title": true, "head": q.head, "items": f.items,
+		"wires": [{"id": q.main, "p": [V(vw / 2 - 7, DY - DR + 4), V(vw / 2 - 7, lu), V(12, lu), V(12, lo), V(vw - 12, lo), V(vw - 12, lu), V(vw / 2 + 7, lu), V(vw / 2 + 7, DY - DR + 4)]}] + f.wires,
+		"low": func():
+			f.low.call()
+			var gap: float = f.top - lu
+			if gap > 64:
+				for a in [-1, 1]:
+					k.bundle([V(vw / 2 + a * 46, lu + gap / 2), V(vw / 2 + a * (vw / 2 + 8), lu + gap / 2)], 7 if gap > 150 else 5, {"vs": 1})
+			corners(),
+		"high": func():
+			k.nine("kern", cx, cy, cw, ch, 0.72 if sm else 0.85)
+			if not big:
+				Counter.housing(k, ix, wy, iw, wh, Counter.places(q.from, q.to))
+			for i in 3:
+				var d: Vector2 = disc.call(i)
+				if i < q.lives and not (back and i == q.lives - 1):
+					k.fan("", d, 11.52 * 74 / 54, i * 0.4)
+				else:
+					k.put("minileer", d.x, d.y, 0.72)
+			if q.get("lamp"):
+				k.glow(_shine, V(ix + 7, ko - 1), 24)
+				k.put("zelle", ix + 7, ko - 1, 0.4)
+			k.row(Words.t(q.name), ix + (21 if q.get("lamp") else 0), ko - 10, 17.5, 13, 400, Kit.MATT)
+			if big:
+				k.row(big, ix - 3, wy + 4, wh * 0.8, wh, 700, Kit.PRINT, 0, -0.06)
+			for i in cols.size():
+				var x := ix + sw * i + (10 if i else 0)
+				if i:
+					k.line([V(ix + sw * i, sy + 3), V(ix + sw * i, sy + 35)], Color(1, 1, 1, 0.12), 1)
+				var fs := fit(cols[i][0], sw - (14 if i else 8), 18, 13)
+				k.row(cols[i][0], x, sy, fs * 1.15, fs, 700, Kit.PRINT, 0, -0.03)
+				k.row(Words.t(cols[i][1]), x, sy + fs * 1.15 + 2, 16, 12.5, 400, Kit.MATT)
+			f.high.call()}
+	if not big:
+		out.count = [Rect2(ix, wy, iw, wh), q.from, q.to]
+	if back:
+		out.alive = func(age: float):
+			var t := 1.0 if Kit.calm else clampf((age - 1.9) / 0.42, 0, 1)
+			var e := Kit.ease_css(t, 0.3, 0, 0.3, 1)
+			if t > 0:
+				k.fan("", disc.call(q.lives - 1) - V(0, 9 * (1 - e)), 11.52 * 74 / 54 * lerpf(1.18, 1, e), 0.0, Color(1, 1, 1, minf(1, t / 0.6)))
+	return out
+
+
+## Breite des Satzes unter der Überschrift
+func sub_wide() -> float:
+	return minf(286, vw - 62)
 
 
 # ---------------------------------------------------------------- Einstellungen: Lötbrücken schalten Piezo, Flachspule und Sensor zu
@@ -761,7 +972,7 @@ func _end() -> Dictionary:
 	var l: Dictionary = levels[level - 1]
 	return {
 		"main": "next" if on else "levels" if gone else "again",
-		"title": gone, "head": ["Der Computer ist aus", "Alle 15 Level geschafft"] if gone else ["", ""],
+		"title": gone, "head": ["Der Computer ist aus", "Alle 16 Level geschafft"] if gone else ["", ""],
 		"wires": t.wires + [from_disc("levels")], "items": t.items,
 		"low": func():
 			if room > 290:
@@ -864,7 +1075,7 @@ func _info() -> Dictionary:
 	wires.append({"id": "privacy", "p": [V(vw / 2 - DR + 4, DY), V(xl, DY), V(xl, ly + lh / 2 - 4)]})
 	wires.append({"id": "support", "p": [V(vw / 2 + DR - 4, DY), V(xr, DY), V(xr, ly + lh / 2 - 4)]})
 	for q in [["privacy", "Datenschutz", xl], ["support", "Support", xr]]:
-		items.append(btn(q[0], q[2] - lw / 2, ly - lh / 2, lw, lh, [], [tx(q[1], Licenses.domain(q[0]), 14, lh / 2 - (18 if sm else 20), lw - 20, 0, true)]))
+		items.append(btn(q[0], q[2] - lw / 2, ly - lh / 2, lw, lh, [], [tx(q[1], "Im Browser", 14, lh / 2 - (18 if sm else 20), lw - 20, 0, true)]))
 		items.append(pin(q[0], V(q[2], DY)))
 	return {
 		"main": "back", "head": ["Info & Lizenzen", ""], "wires": wires, "items": items,

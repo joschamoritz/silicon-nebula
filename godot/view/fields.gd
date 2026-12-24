@@ -5,6 +5,7 @@ extends Node2D
 var map: Texture2D
 var _rects: Array[Rect2] = []
 var _colors: Array[Color] = []
+var _parts: Array[Rect2] = []  ## Ausschnitt des Bilds, 0 bis 1
 var shader: ShaderMaterial
 
 
@@ -19,11 +20,13 @@ static func make(parent: Node, file: String, order: int, texture: Texture2D = nu
 	return f
 
 
-func add(rect: Rect2, color := Color.WHITE) -> void:
+func add(rect: Rect2, color := Color.WHITE, part := Rect2(0, 0, 1, 1)) -> void:
 	_rects.append(rect)
 	_colors.append(color)
+	_parts.append(part)
 
 
 func _draw() -> void:
 	for i in _rects.size():
-		draw_texture_rect(map, _rects[i], false, _colors[i])
+		var high := map.get_size()
+		draw_texture_rect_region(map, _rects[i], Rect2(_parts[i].position * high, _parts[i].size * high), _colors[i])

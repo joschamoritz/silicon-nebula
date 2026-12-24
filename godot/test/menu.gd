@@ -70,6 +70,8 @@ func _run(size: Vector2i) -> void:
 	await _expect("levels")
 	await _press("L9")
 	await _shot("gesperrt")
+	await _press("round")
+	_check(_menu.mode == "levels", "Endlosrunde ist vor dem letzten Level zu")
 	await _press("L4")
 	_check(_menu.pages.sel == 4, "Level 4 gewählt")
 	await _shot("signalwege")
@@ -188,7 +190,7 @@ func _run(size: Vector2i) -> void:
 	_main.g.state = "over"
 	await _wait(2.6)
 	await _expect("end")
-	_menu.pages.level = 15
+	_menu.pages.level = 16
 	_main.level = 14
 	_menu.end({"won": true, "cells": 27, "lost": 1, "now": [true, true, false]})
 	await _wait(1.4)

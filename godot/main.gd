@@ -17,16 +17,20 @@ var view: LevelView
 var menu: Menu
 var hud: Hud
 var progress: Progress
+var run: Endless               ## laufende Endlosrunde, sonst null
 var sound: Sound
 var slabs := Slabs.new()
 var _parts := []               ## Bilder und Shader der Bauteile: erst Pfade, ab dem ersten Start die Dateien selbst
 var flow := 0.0                ## Tempo der Scheibe, geglättet: steuert die Musik
 var playing := false
+var tale := false              ## der Anfang der Geschichte läuft
 var tilt_on := false
 var edges := Vector2.INF       ## test/menu.gd gibt hier die sicheren Ränder vor
 var bot := Callable()          ## test/shots.gd steuert hierüber, sonst leer; dann startet das Level ohne Menü
 var language := ""             ## test/menu.gd gibt hier die Sprache vor
 var _levels: Array
+var _stage: Stage              ## Platine der nächsten Etappe
+var _sum := {}                 ## Ergebnis der letzten Etappe
 var _last := -1                ## Level des vorigen Laufs
 var _owed := 0.0
 var _finger := -1
@@ -120,14 +124,43 @@ func set_option(key: String, on: bool) -> void:
 
 func play(nr: int, fresh: bool) -> void:
 	if fresh:
+		run = null
 		level = nr
 		begin()
 	else:
 		_resume()
 
 
+## Bestwerte und die wartende Runde. Eine Runde zählt erst als offen, wenn darin etwas geschehen ist
+func round_info() -> Dictionary:
+	var open := progress.get_round()
+	var begun: bool = open and Endless.restore(open) != null and (open.stage > 0 or open.lives < Rules.LIVES)
+	return {"best": progress.best().points, "far": progress.best().done, "open": {"stage": int(open.stage) + 1, "points": int(open.points), "lives": int(open.lives)} if begun else {}}
+
+
+func run_info() -> Dictionary:
+	return {"stage": run.stage + 1, "lives": run.lives}
+
+
+## Neue Runde oder die gemerkte vom Anfang ihrer Etappe
+func play_round(fresh: bool) -> void:
+	var open := progress.get_round()
+	var old := Endless.restore(open) if open else null
+	if open and (fresh or not old):      # auch abgebrochen zählt, was gesichert ist
+		progress.close_round(int(open.get("points", 0)), int(open.get("done", 0)))
+		old = null
+	if old:
+		run = old
+	else:
+		run = Endless.new(randi())
+		run.next()
+	_stage = Stage.new(run)
+	progress.set_round(run.state())
+	begin()
+
+
 func pause_game() -> bool:
-	if not playing or g.state != "play":
+	if not playing or tale or g.state != "play":
 		return false
 	_stop()
 	return true
@@ -139,6 +172,13 @@ func begin() -> void:
 		_parts = _parts.map(ResourceLoader.load_threaded_get)
 	if view:
 		view.queue_free()
+	sound.wake()
+	if run:
+		_open_stage()
+		return
+	if _tale_due():
+		_open_tale()
+		return
 	# Wer alle Scheiben verloren hat, beginnt dasselbe Level mit der erreichten Hilfestufe
 	var help := g.help if g and g.state == "over" and _last == level else 0
 	_last = level
@@ -151,6 +191,86 @@ func begin() -> void:
 	flow = 0.0
 	hud.lives(g.lives, true)
 	_resume()
+
+
+func _open_stage() -> void:
+	g = Rules.new(run.rows)
+	g.fair = true
+	g.lives = run.lives
+	view = LevelView.new()
+	add_child(view)
+	view.setup(g, 0, false, slabs, _stage)
+	_last = -1
+	_owed = 0.0
+	_ended = 0.0
+	flow = 0.0
+	hud.lives(g.lives, true)
+	_resume()
+
+
+## Die Regeln der Runde hören bei jedem Ereignis mit. Verluste werden sofort gemerkt, damit ein Neustart sie nicht rettet
+func _count(e: Dictionary) -> void:
+	match e.type:
+		"check": run.check(g.got)
+		"fall", "shotdown", "crush":
+			run.lose()
+			if run.over:
+				_sum = {"points": run.points, "done": run.done, "cells": run.cells, "record": progress.close_round(run.points, run.done), "best": progress.best().points}
+			else:
+				progress.set_round(run.state())
+		"won":
+			var s := run.finish(g.got)
+			_sum = {"stage": run.stage + 1, "won": s.points, "points": run.points, "cells": s.cells, "lives": run.lives, "back": s.back}
+			run.next()
+			_stage = Stage.new(run)
+			progress.set_round(run.state())
+
+
+## Der Anfang kommt einmal, vor dem ersten Lauf, und nur wenn das erste Level noch nicht geschafft ist
+func _tale_due() -> bool:
+	return level == 0 and not bot.is_valid() and not progress.get_option("story") and not progress.stars(_levels[0].id)[0]
+
+
+## Oben die echten Zielreihen des letzten Levels, darunter die echten Startreihen des ersten
+func _open_tale() -> void:
+	g = Rules.new(_levels[-1].rows.slice(0, 27) + _levels[0].rows.slice(-28))
+	view = LevelView.new()
+	add_child(view)
+	view.setup(g, LevelView.TALE, true, slabs)
+	_owed = 0.0
+	flow = 0.0
+	tale = true
+	playing = true
+
+
+func _run_tale(dt: float) -> void:
+	_owed += dt
+	while _owed >= Rules.DT:           # Bänder und Geschütze arbeiten, die Scheibe liegt still
+		_owed -= Rules.DT
+		g.step(Rules.DT, 0, 0)
+	g.events.clear()
+	view.draw_frame(dt)
+	for e in view.cues:
+		sound.play(e)
+	view.cues.clear()
+	if view.tale_t >= (LevelView.TALE_CUT if Kit.calm else LevelView.TALE_END):
+		_end_tale(0.6 if Kit.calm else 0.45)
+
+
+## Das letzte Bild blendet über dem Level aus
+func _end_tale(secs: float) -> void:
+	tale = false
+	progress.set_option("story", true)
+	var still := TextureRect.new()
+	still.texture = ImageTexture.create_from_image(get_viewport().get_texture().get_image())
+	still.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	still.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	still.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_sibling(still)
+	var fade := create_tween()
+	fade.tween_property(still, "modulate:a", 0.0, secs)
+	fade.tween_callback(still.queue_free)
+	begin()
 
 
 func _resume() -> void:
@@ -173,6 +293,11 @@ func _finish() -> void:
 	if bot.is_valid():
 		return
 	_stop()
+	if g.state == "won":
+		sound.wake()
+	if run:
+		menu.end_stage("clear" if g.state == "won" else "over", _sum)
+		return
 	var l: Dictionary = menu.pages.levels[level]
 	var lost: int = Rules.LIVES + g.got / Rules.CAPSULES_PER_BALL - g.lives
 	menu.end({"won": g.state == "won", "cells": g.got, "lost": lost, "now": progress.record(_levels[level].id, g.state == "won", g.got, l.cells, lost)})
@@ -182,11 +307,14 @@ func _process(delta: float) -> void:
 	if view:
 		view.visible = playing or not menu or not menu.covers()
 	var dt := minf(0.05, delta)
-	var want := minf(1, Vector2(g.vx, g.vy).length() / 7) if playing and g.state == "play" else 0.0
-	flow += (want - flow) * (1 - exp(-dt * (2.2 if want > flow else 0.8)))
-	sound.update(delta, flow)
+	var want := minf(Sound.TOP, Vector2(g.vx, g.vy).length() / 7) if playing and g.state == "play" else 0.0
+	flow += (want - flow) * (1 - exp(-dt * (3.2 if want > flow else 1.5)))
+	sound.update(delta, flow, playing)
 	if not playing:
 		_load_ahead()
+		return
+	if tale:
+		_run_tale(dt)
 		return
 	var tilt := _input_tilt()
 	_owed += dt
@@ -196,13 +324,15 @@ func _process(delta: float) -> void:
 			tilt = bot.call()
 		g.step(Rules.DT, tilt.x, tilt.y)
 	for e in g.events:
+		if run:
+			_count(e)
 		view.event(e)
 		var off: bool = e.type == "won" and view.last
 		sound.play({"type": "poweroff"} if off else {"type": "heiss"} if e.type == "charge" and e.color == "hot" else e)
 		if BUZZ.has(e.type):
 			_buzz(BUZZ[e.type][0], BUZZ[e.type][1], BUZZ[e.type][0] / 1000.0 + 0.05)
-		if off:                                # Der Computer schaltet ab, die Anzeige geht mit aus
-			create_tween().tween_property(hud, "modulate:a", 0.0, 0.6).set_delay(0.95)
+		if e.type == "won":                   # Dem Computer geht der Strom aus, die Anzeige geht mit aus
+			create_tween().tween_property(hud, "modulate:a", 0.0, 0.6).set_delay(0.95 if off else 0.45)
 	g.events.clear()
 	_quiet -= dt
 	if g.state == "play" and g.over > 0 and _quiet <= 0:    # an der Kante: Ticken, mit dem Überhang dichter und kräftiger
@@ -217,7 +347,7 @@ func _process(delta: float) -> void:
 	if g.state == "won" or g.state == "over":
 		var before := _ended
 		_ended += dt
-		var wait := 0.7 if g.state == "over" else 3.6 if view.last else 1.3
+		var wait := 0.7 if g.state == "over" else 3.6 if view.last else 2.0
 		if before <= wait and _ended > wait:
 			_finish()
 
@@ -231,6 +361,13 @@ func _load_ahead() -> void:
 			var rows: Array = _levels[nr].rows
 			for i in Slabs.span(rows.size() - 24, rows.size(), rows.size()):
 				paths.append(Slabs.path(nr, i, tilt_on))
+			if nr == 0 and not progress.get_option("story"):
+				for i in 4:
+					paths.append(Slabs.path(LevelView.TALE, i, tilt_on))
+	if run and menu and menu.mode == "clear":
+		for p in _stage.pieces:
+			if p.cut.end.y > run.rows.size() - 24:
+				paths.append(p.path)
 	slabs.hold("ahead", paths)
 	if not _parts and menu and menu.mode != "start":
 		for dir in ["res://art/parts/", "res://art/extra/", "res://view/shader/"]:
@@ -252,7 +389,10 @@ func _buzz(ms: int, power: float, pause: float) -> void:
 
 # ---------------------------------------------------------------- Eingabe
 func _unhandled_input(e: InputEvent) -> void:
-	if not playing or tilt_on:
+	if tale and view.tale_t > 0.3 and (e is InputEventScreenTouch or e is InputEventKey or e is InputEventMouseButton) and e.pressed:
+		_end_tale(0.45)
+		return
+	if not playing or tale or tilt_on:
 		return
 	if e is InputEventScreenTouch:
 		if e.pressed and _finger < 0:

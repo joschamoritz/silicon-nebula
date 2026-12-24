@@ -59,7 +59,7 @@ func _run() -> void:
 		_s.set_option("music", true)
 		_s._dips.clear()
 		_s._dip = [1.0, 0.01]
-		for tempo in [0.0, 0.2, 0.35, 0.5, 1.0]:
+		for tempo in [0.0, 0.2, 0.35, 0.5, 0.75, 1.0, 1.4]:
 			for k in _s._tracks:
 				_s._tracks[k].stop()
 			_s._grid = -1

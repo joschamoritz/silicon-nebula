@@ -11,6 +11,11 @@ const DROP := 0.45
 const LIFT := 0.3
 const LAY := 0.24
 const REST := -0.42            ## lose liegt die Zelle schräg, im Halter steht das Plus gerade
+## Kupplung zwischen Scheibe und Batterie: Ausfahren, Schließen, Einfahren in s, Spreizung in Feldern
+const SHOE_OUT := 0.12
+const SHOE_SHUT := 0.10
+const SHOE_IN := 0.18
+const SPREAD := 0.12
 const AMBER := Color("ffb02e")
 const PRINT := Color("dfe1de")
 
@@ -23,6 +28,7 @@ var _keys: Array[Dictionary] = []
 var _holders: Array[Dictionary] = []
 var _gates: Array[Dictionary] = []
 var _dt := 0.0
+var _hook := {"p": {}, "t": 0.0, "pull": 0.0, "turn": 0.0, "step": 0.0, "off": -1.0, "torn": false, "loud": false}
 
 
 func _init(view: LevelView) -> void:
@@ -121,9 +127,40 @@ func draw_frame(dt: float) -> void:
 	for t in _keys:                 # gibt unter der Scheibe nach
 		var on := Vector2(_g.x - t.x, _g.y - t.y).length() < 0.62 and _g.h < 0.3
 		t.deep = lerpf(t.deep, 1.0 if on else 0.0, 1.0 - exp(-(30.0 if on else 12.0) * dt))
+	_couple(dt)
 	for z in _cells:
 		_move(z, dt)
 	_pen.refresh()
+
+
+## Stand der Kupplung aus dem Spielstand: tow haftet, tear steigt bis zum Abreißen
+func _couple(dt: float) -> void:
+	var p := _g.tow
+	var k := _hook
+	if p:
+		var turn := atan2(p.y - _g.y, p.x - _g.x)
+		if not is_same(k.p, p) or k.off >= 0.0:
+			k.p = p
+			k.t = 0.0
+			k.pull = 0.0
+			k.turn = turn
+			k.off = -1.0
+		k.t += dt
+		k.step = wrapf(turn - k.turn, -PI, PI)
+		k.turn = turn
+	elif k.p:
+		if k.off < 0.0:
+			k.off = 0.0
+			k.torn = k.p.state == "loose" and _g.h <= 0.0
+		k.off += dt
+		if k.off > SHOE_IN:
+			k.p = {}
+	var tear: float = p.tear if p else 0.0
+	if tear > 0.1 and not k.loud:
+		_v.cues.append({"type": "strain"})
+	k.loud = tear > (0.0 if k.loud else 0.1)
+	var pull := clampf((tear - 0.05) / (Rules.B_TEAR - 0.05), 0, 1)
+	k.pull = lerpf(k.pull, pull, 1.0 - exp(-(30.0 if pull > k.pull else 14.0) * dt))
 
 
 ## Drehung und Lage einer Zelle zwischen den Zuständen
@@ -161,7 +198,9 @@ func _move(z: Dictionary, dt: float) -> void:
 	z.sit = 0.0
 	if step.length() <= 0.5 and dt > 0.0:
 		var n := Vector2(p.x - _g.x, p.y - _g.y)
-		if n.length() < 1.1:
+		if is_same(_g.tow, p):         # hängt starr an der Kupplung
+			z.r += _hook.step
+		elif n.length() < 1.1:
 			z.r += clampf(n.normalized().cross(step / dt) * -1.5, -2.5, 2.5) * dt
 
 
@@ -188,6 +227,8 @@ func _draw() -> void:
 	for z in _cells:
 		if _seen(z.p.y):
 			_draw_cell(z)
+	if _hook.p:
+		_draw_hook()
 	for h in _holders:              # Krallen über dem Zellenrand
 		if _seen(h.s.y):
 			var k: float = 0.0 if h.t < 0.0 else _ramp(GRAB, h.t) if Kit.calm else _snap(_ramp(GRAB, h.t))
@@ -273,8 +314,66 @@ func _draw_cell(z: Dictionary) -> void:
 		var d: float = 0.075 * (1.0 - z.sit) + high * 0.4
 		_pen.fit(_v.layers.disc_shade.map, p.x + d * 0.75, p.y + d, 1.14, 1.14, 0.0, Color(1, 1, 1, (0.75 - 0.45 * high) * (1.0 - 0.9 * z.sit) * a))
 	_pen.img(_art.zelle, p.x, y, s, 0.0, Color(1, 1, 1, a))
-	_pen.img(_art.mark, p.x, y, s, z.r, Color(1, 1, 1, a))
+	var give := 0.1 * sin(_hook.off / SHOE_IN * PI) if _hook.torn and _hook.off >= 0.0 and is_same(_hook.p, p) and not Kit.calm else 0.0
+	_pen.img(_art.mark, p.x, y, s, z.r + give, Color(1, 1, 1, a))
 	if dark > 0.0:
 		_pen.dot(p.x, y, 0.42 * s, Color(0, 0, 0, 0.75 * dark * a))
 	if z.sit > 0.0:
 		_pen.ring(p.x, p.y, 0.385, Color(0, 0, 0, 0.5 * z.sit), 0.05, PI, PI * 1.5 + 0.3)
+
+
+## Zwei Polschuhe kommen unter dem Rand der Scheibe hervor, greifen über den Rand der Batterie und füllen die Zwickel neben der Berührstelle
+func _draw_hook() -> void:
+	const N := 10
+	const APART := 0.9             # Mitte der Scheibe bis Mitte der Batterie
+	var k := _hook
+	var gone := _soft(clampf(k.off / SHOE_IN, 0, 1)) if k.off >= 0.0 else 0.0
+	var out := _soft(clampf(k.t / SHOE_OUT, 0, 1)) * (1.0 - gone)
+	var u := clampf((k.t - SHOE_OUT) / SHOE_SHUT, 0, 1)
+	var shut := _soft(u) if Kit.calm else _snap(u)
+	var side: float = 0.07 * (1.0 - shut) + SPREAD * maxf(k.pull, gone)
+	var back := -0.26 * (1.0 - out)
+	var on: float = clampf((k.t - SHOE_OUT - SHOE_SHUT) / 0.12, 0, 1) * (1.0 - 0.8 * k.pull) * (1.0 - clampf(gone * 3.0, 0, 1))
+	var ball := Vector2(_g.x, _g.y)
+	var cx := cos(k.turn)
+	for s: float in [1.0, -1.0]:
+		var to := func(x: float, y: float) -> Vector2: return ball + Vector2(back + x, s * (side + y)).rotated(k.turn)
+		var left := PackedVector2Array()
+		var right := PackedVector2Array()
+		var tone_l := PackedColorArray()
+		var tone_r := PackedColorArray()
+		for i in N + 1:
+			var y := 0.1 + 0.185 * i / N
+			var xl := sqrt(0.48 * 0.48 - y * y) - 0.09
+			var xr := minf(APART - sqrt(0.42 * 0.42 - y * y) + 0.085, 0.605) - 0.05 * pow(clampf((float(i) / N - 0.75) / 0.25, 0, 1), 2)
+			left.append(to.call(xl, y))
+			right.append(to.call(xr, y))
+			tone_l.append(_steel(xl, cx))
+			tone_r.append(_steel(xr, cx))
+		var rim := left.duplicate()
+		for i in N + 1:
+			rim.append(right[N - i])
+		var shade := PackedVector2Array()
+		for q in rim:
+			shade.append(q + Vector2(0.03, 0.04))
+		_pen.area(shade, Color(0, 0, 0, 0.67))
+		rim.append_array([rim[0], rim[1]])
+		_pen.line(rim, Color("050607"), 0.05)
+		for i in N:
+			_pen.draw_polygon(PackedVector2Array([left[i] * _pen.m, right[i] * _pen.m, right[i + 1] * _pen.m, left[i + 1] * _pen.m]), PackedColorArray([tone_l[i], tone_r[i], tone_r[i + 1], tone_l[i + 1]]))
+		_pen.line(rim, Color("9ba2a4"), 0.022)
+		_pen.line(rim, Color("e9ecec") if s * -cx > 0.0 else Color("c3c8ca"), 0.013)
+		_pen.line(PackedVector2Array([to.call(sqrt(0.48 * 0.48 - 0.225 * 0.225) - 0.02, 0.225), to.call(APART - sqrt(0.42 * 0.42 - 0.225 * 0.225) + 0.01, 0.225)]), Color("2a2e30"), 0.02)
+		# Goldkontakt an der Berührstelle: hat er Verbindung, leuchtet er ruhig
+		var pin := PackedVector2Array([to.call(0.475, 0.112), to.call(0.565, 0.112), to.call(0.565, 0.164), to.call(0.475, 0.164)])
+		_pen.area(pin, Color("6a5222"))
+		if on > 0.0:
+			var mid: Vector2 = to.call(0.52, 0.138)
+			_pen.glow(mid.x, mid.y, 0.14, Color(AMBER, 0.55 * on))
+			_pen.area(pin, Color(Color("ffc353"), on))
+
+
+## Stahl, das Licht kommt immer von oben links
+static func _steel(x: float, cx: float) -> Color:
+	var v := clampf((x - 0.49 + 0.16 * cx) / (0.32 * cx), 0, 1) if absf(cx) > 0.02 else 0.5
+	return Color("7d8487").lerp(Color("aeb4b6"), v * 2.0) if v < 0.5 else Color("aeb4b6").lerp(Color("6b7174"), v * 2.0 - 1.0)

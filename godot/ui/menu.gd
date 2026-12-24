@@ -6,7 +6,8 @@ extends Control
 
 signal clicked(freq: float, loud: float)       ## Tastenton
 
-const CAP := {"start": "Los", "tilt": "Neigen", "finger": "Finger", "zero": "Nullpunkt setzen", "back": "Zurück", "play": "Weiter|Pause", "next": "Weiter|nächstes", "again": "Nochmal", "levels": "Level wählen"}
+const CAP := {"start": "Los", "tilt": "Neigen", "finger": "Finger", "zero": "Nullpunkt setzen", "back": "Zurück", "play": "Weiter|Pause", "next": "Weiter|nächstes", "again": "Nochmal", "levels": "Level wählen",
+	"begin": "Los", "goon": "Weiter|Pause", "resume": "Weiter|Pause", "anew": "Noch einmal"}
 const TRAVEL := 70.0
 const DR := Pages.DR
 
@@ -54,6 +55,7 @@ var _groove: Node2D
 var _slot: Node2D
 var _page: Page
 var _back_to := "levels"
+var _sure := false             ## „Neue Runde“ ist einmal angetippt
 var _trail: Array[String] = []  ## Weg durch die Seiten: jede liegt rechts neben der, von der man kommt
 var _col := 0
 var _parts_at := 0.0           ## gerollte Stelle der Komponentenliste
@@ -269,6 +271,7 @@ func _refresh() -> void:
 	pages.sound = host.progress.get_option("sound")
 	pages.music = host.progress.get_option("music")
 	pages.tilt = host.tilt_on
+	pages.round = host.round_info()
 	if mode == "start":
 		pages.sel = pages.up_next() if pages.up_next() else pages.levels.size()
 		pages.level = pages.sel
@@ -332,6 +335,8 @@ func _build(m: String) -> Page:
 		p.add_child(p.read)
 		if m == "parts":
 			p.read.scroll(_parts_at)
+	if p.d.has("count"):
+		p.add_child(Counter.new(k, p.d.count[0], p.d.count[1], p.d.count[2]))
 	p.over = _paint(p, _draw_over.bind(p))
 	p.over.scale = Vector2.ONE / _s
 	p.position = Vector2(_col * all.x, 0)
@@ -379,6 +384,7 @@ func show_page(m: String, still := false) -> void:
 	mode = m
 	_boost = 1.0
 	_pressed.clear()
+	_sure = false
 	_refresh()
 	var old := _world.get_children()
 	var p := _build(m)
@@ -554,7 +560,10 @@ func _draw_over(p: Page) -> void:
 		_draw_hints(p)
 	if p.d.get("title") and p.d.head[1]:
 		var f := 14.0 if pages.small() else 15.0
-		k.row(Words.t(p.d.head[1]), 24, y + (4 if pages.small() else 6), f * 1.35, f, 400, Kit.MATT)
+		y += 4 if pages.small() else 6
+		for t in k.lines(Words.t(p.d.head[1]), pages.sub_wide(), f, 400):
+			k.row(t, 24, y, f * 1.35, f, 400, Kit.MATT)
+			y += f * 1.35
 	if p.d.has("alive"):
 		p.d.alive.call(p.age)
 	for i in p.d.items.size():
@@ -569,10 +578,15 @@ func _draw_over(p: Page) -> void:
 			var mid: Vector2 = o.r.get_center() + Vector2(dx, 0)
 			if o.next and up > 0:
 				p.d.key.call(mid, o.k, up, o.fresh)
+			if a * up > 0 and not o.lock and not o.lots:
+				p.d.ring.call(mid, o.k, a * up)
 			var f := 15.0 if o.k < 0.8 else 17.0
-			k.ink(str(o.num), mid.x, mid.y + f * 0.34, f, 600 if o.lock else 700, Color("8d9092") if o.lock else Color("8d9092").lerp(Color("201603"), up), 0.5)
+			k.ink(str(o.num), mid.x, mid.y + f * 0.34, f, 600 if o.lock else 700, Color("8d9092") if o.lock else Color("ffe2a0") if o.part else Color("8d9092").lerp(Color("201603"), up), 0.5)
 		for t in o.texts:
 			var hot: bool = o.id == _hot or o.id == _down
+			if o.id == "new" and _sure:
+				k.row(Words.t("Wirklich neu?"), t.x, t.y, t.size * 1.2, t.size, 600, Kit.CELL, t.al, t.gap)
+				continue
 			k.row(t.t, t.x, t.y, t.size * 1.2, t.size, 600, Kit.CORE if hot else Kit.PRINT, t.al, t.gap)
 			if t.sub:
 				k.row(t.sub, t.x, t.y + t.size * 1.2 + (0 if pages.small() else 2), 16.8, 13 if pages.small() else 14, 400, Kit.MATT, t.al)
@@ -949,6 +963,17 @@ func press(id: String, linked := false) -> void:
 		if not linked:
 			return
 		id = "start"
+	if id == "round" and not pages.loop_open():
+		clicked.emit(80.0, 0.35)
+		_shake(id)
+		_label(Words.t("Öffnet sich nach Level %s", [pages.levels.size()]), true)
+		return
+	if id == "new" and not _sure:                # eine offene Runde geht verloren, darum einmal nachfragen
+		_sure = true
+		clicked.emit(170.0, 0.3)
+		_page.over.queue_redraw()
+		_label(Words.t("Die offene Runde endet"), true)
+		return
 	var row := id.begins_with("c") and id.substr(1).is_valid_int()
 	busy = true
 	_boost = 1.6
@@ -1010,6 +1035,14 @@ func _act(id: String) -> void:
 		"levels":
 			pages.sel = pages.fresh() if pages.result.get("won") and pages.fresh() else pages.level
 			show_page("levels")
+		"round":
+			show_page("round")
+		"begin", "goon", "anew", "new":
+			mode = "game"
+			host.play_round(id != "goon")
+			_board(false)
+		"resume":
+			_play(false)
 		"start":
 			pages.level = pages.sel
 			_play(true)
@@ -1039,7 +1072,9 @@ func pause(audible := true) -> void:
 	if mode == "game" and host.pause_game():
 		if audible:
 			clicked.emit(120.0, 0.4)
-		show_page("pause")
+		if host.run:
+			pages.run = host.run_info()
+		show_page("hold" if host.run else "pause")
 
 
 ## Das Spiel meldet das Ende eines Durchlaufs
@@ -1047,6 +1082,12 @@ func end(run: Dictionary) -> void:
 	pages.result = run
 	_refresh()
 	show_page("end")
+
+
+## Ende einer Etappe („clear“) oder der ganzen Endlosrunde („over“)
+func end_stage(page: String, what: Dictionary) -> void:
+	pages.run = what
+	show_page(page)
 
 
 func _input(e: InputEvent) -> void:
@@ -1058,6 +1099,8 @@ func _input(e: InputEvent) -> void:
 				pause()
 			elif mode == "pause":
 				press("play")
+			elif mode == "hold":
+				press("resume")
 			elif mode in ["settings", "info", "parts", "text"]:
 				press("back")
 		elif e.keycode == KEY_ENTER and _page and mode != "game":

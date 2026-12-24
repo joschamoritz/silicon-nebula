@@ -1,13 +1,13 @@
 class_name Progress
 extends RefCounted
-## Merkt Sterne, geöffnete Level und Einstellungen auf dem Gerät. Fehlt die Datei oder ist sie beschädigt, gilt die Reserve;
+## Merkt Sterne, geöffnete Level, den gesehenen Anfang, die Endlosrunde und Einstellungen auf dem Gerät. Fehlt die Datei oder ist sie beschädigt, gilt die Reserve;
 ## ist auch die unlesbar, beginnt das Spiel von vorn.
 
 ## Reihenfolge der ersten zehn Level. Spielstände von damals nennen die offenen Level nicht, sie ergeben sich hieraus.
 const FIRST := ["first-trace", "open-circuit", "logic-gate", "jumper", "crosstalk", "data-bus", "push-pull", "induction", "cold-joint", "silicon-core"]
 
 var _file: String
-var _data := {"stars": {}, "open": [], "sound": true, "music": true}
+var _data := {"stars": {}, "open": [], "sound": true, "music": true, "story": false, "round": {}, "best": {"points": 0, "done": 0}}
 
 
 func _init(file := "user://progress.json") -> void:
@@ -39,7 +39,13 @@ func _take(old: Dictionary) -> void:
 		for i in range(1, FIRST.size()):
 			if stars(FIRST[i - 1])[0]:
 				_data.open.append(FIRST[i])
-	for key in ["sound", "music"]:
+	if old.get("round") is Dictionary:       # ob sie noch passt, prüft Endless.restore
+		_data.round = old.round
+	if old.get("best") is Dictionary:
+		for key in _data.best:
+			if old.best.get(key) is float:
+				_data.best[key] = maxi(0, int(old.best[key]))
+	for key in ["sound", "music", "story"]:
 		if old.get(key) is bool:
 			_data[key] = old[key]
 
@@ -59,6 +65,30 @@ func keep_open(ids: Array) -> void:
 	if fresh:
 		_data.open.append_array(fresh)
 		_save()
+
+
+## Offene Endlosrunde, leer: keine
+func get_round() -> Dictionary:
+	return _data.round
+
+
+func set_round(state: Dictionary) -> void:
+	_data.round = state
+	_save()
+
+
+## Beste Punkte und die meisten geschafften Abschnitte
+func best() -> Dictionary:
+	return _data.best
+
+
+## Eine Runde ist zu Ende. Wahr, wenn ihre Punkte ein neuer Bestwert sind
+func close_round(points: int, done: int) -> bool:
+	var more: bool = points > _data.best.points
+	_data.best = {"points": maxi(points, _data.best.points), "done": maxi(done, _data.best.done)}
+	_data.round = {}
+	_save()
+	return more
 
 
 func get_option(key: String) -> bool:

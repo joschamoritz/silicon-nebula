@@ -1,6 +1,6 @@
 extends SceneTree
 ## Spielt einen Vergleichslauf in der echten Szene durch, prüft den Endstand und speichert alle paar Sekunden ein Bild.
-## Aufruf: godot --path . --fixed-fps 60 --disable-vsync --script res://test/shots.gd -- <Zielordner> <Level 1-15> [Name des Laufs, sonst der letzte Testspieler] [Sekunden je Bild]
+## Aufruf: godot --path . --fixed-fps 60 --disable-vsync --script res://test/shots.gd -- <Zielordner> <Level 1-16> [Name des Laufs, sonst der letzte Testspieler] [Sekunden je Bild]
 
 var _run: Dictionary
 var _main: Node

@@ -104,11 +104,11 @@ func squashed() -> Array:
 	return [Vector2(_squash.x + _squash.dir * 0.31 * f, _squash.y), w, 1.0 + 0.18 * f]
 
 
-func draw_frame(dt: float, pos: Vector2, finished: bool) -> void:
+func draw_frame(dt: float, pos: Vector2, quiet: bool) -> void:
 	_draw_belt(dt, pos)
 	_draw_pads()
 	_draw_gates(dt)
-	_draw_turrets(dt, finished)
+	_draw_turrets(dt, quiet)
 	_draw_press(dt)
 	_draw_sheet(dt)
 	_draw_coils(dt, pos)
@@ -192,7 +192,7 @@ func _lane(l: Dictionary, gun: Dictionary) -> Dictionary:
 	return {"x": (l.x0 + l.x1) / 2.0 - 5.0, "y": l.y, "len": l.x1 - l.x0, "turn": 0.0, "gun": gun}
 
 
-func _draw_turrets(dt: float, finished: bool) -> void:
+func _draw_turrets(dt: float, quiet: bool) -> void:
 	var tick := int(_v.t * 18.0)
 	for l in _wires:
 		if _near(l.y, 1.5 + l.len / 2.0):
@@ -230,12 +230,12 @@ func _draw_turrets(dt: float, finished: bool) -> void:
 	_hits = _hits.filter(func(h): return h.t < 0.2)
 	for i in _g.bullets.size():
 		var s := _g.bullets[i]
-		if finished or not _near(s.y):
+		if quiet or not _near(s.y):
 			continue
 		var long := 1.5 * clampf((Vector2(s.x - s.x0, s.y - s.y0).length() - 0.5) / 1.2, 0.3, 1.0)
 		var lag := long * (0.27 if s.dir != 0.0 and s.dy != 0.0 else 0.38)
 		_v.layers["surge%d" % ((tick + i) % 3)].put(s.x - s.dir * lag, s.y - s.dy * lag, long, 0.54, atan2(-s.dy, s.dir), Color.WHITE, 1.25)
-	for h in _hits:
+	for h in _hits if not quiet else []:
 		_v.layers.burst.put(h.x, h.y, 0.45 + h.t * 2.2, 0.45 + h.t * 2.2, h.y * 2.1, Color.WHITE, 1.0 - h.t / 0.2)
 
 

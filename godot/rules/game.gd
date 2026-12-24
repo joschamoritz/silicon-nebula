@@ -65,6 +65,13 @@ const B_SNAP := 0.6
 const B_PULL := 2.0
 const B_BACK := 1.0          ## Sekunden bis zur Rückkehr nach einem Sturz
 const B_RECALL := B_BACK - 0.4   ## beim Zurückholen geht es schneller
+## Haftende Batterie: Anteil am Tempo der Scheibe, Abstand zum Anheften, Abstand bis sie nach dem Abreißen wieder haftet,
+## Sekunden bis zum Abreißen, Fang des Sockels
+const B_TOW := 0.7
+const B_NEAR := 0.06
+const B_FAR := 0.3
+const B_TEAR := 0.45
+const B_DOCK := 1.0
 const B_UNLOCK := 1.4        ## Sekunden vom Einrasten bis zum offenen Riegel
 
 ## Lüfterrad: Tempo an der Nabe, fällt bis zur Reichweite auf 0, bläst und ruht im Wechsel (Sekunden)
@@ -126,6 +133,9 @@ var pistons: Array[Dictionary] = []
 var magnets: Array[Dictionary] = []
 var plates: Array[Dictionary] = []
 var parts: Array[Dictionary] = []      ## lose Bauteile: loose, set (im Sockel) oder lost
+var tow := {}                          ## die Batterie, die gerade an der Scheibe haftet
+var _lean_x := 0.0
+var _lean_y := 0.0
 var sockets: Array[Dictionary] = []
 var latches: Array[Dictionary] = []    ## Riegel, left = Sekunden bis zum Öffnen
 var solders: Array[Dictionary] = []    ## Lötpunkte, left = Sekunden bis zum Schmelzen
@@ -134,6 +144,7 @@ var rotors: Array[Dictionary] = []
 var bullets: Array[Dictionary] = []
 var shield := false
 var safe := 0.0              ## Sekunden Schutz nach einem abgefangenen Treffer
+var fair := false             ## Endlosrunde: keine Hilfe, keine Scheibe für Zellen, ungesicherte Zellen kommen nach einem Verlust zurück
 var help := 0                ## Hilfestufe, wirkt beim nächsten Einsetzen
 var praise: Array[Dictionary] = []     ## Stellen, deren Bewältigung gelobt wird
 var rushing := 0.0           ## Tempo der Strecke, auf der die Scheibe gerade treibt
@@ -170,6 +181,7 @@ var pause := 1.0             ## Länge der Pausen, mit der Hilfestufe
 var _slow := 1.0
 var _calm := 0               # Kontrollpunkte ohne Verlust
 var _clean := true           # kein Verlust seit dem letzten Kontrollpunkt
+var _kept := []              # Zellen, die beim letzten Kontrollpunkt schon geholt waren
 var _on := ""
 var _zap := false
 var _grid: Array[String] = []   # Zeichen je Feld im jetzigen Zustand: offene Riegel sind Boden, weggebrochene Platten Abgrund
@@ -213,7 +225,7 @@ func _init(level_rows: Array, level_help := 0, level_praise := []) -> void:
 			if ch == "F" or ch == "f":
 				fans.append({"x": px, "y": py, "shift": 0.5 if ch == "f" else 0.0, "power": 0.0})
 			if ch == "b":
-				parts.append({"x": px, "y": py, "home_x": px, "home_y": py, "to_x": px, "to_y": py, "state": "loose", "t": 0.0, "vx": 0.0, "vy": 0.0, "held": 0.0})
+				parts.append({"x": px, "y": py, "home_x": px, "home_y": py, "to_x": px, "to_y": py, "state": "loose", "t": 0.0, "vx": 0.0, "vy": 0.0, "held": 0.0, "free": false, "tear": 0.0})
 			if ch == "u":
 				sockets.append({"x": px, "y": py, "full": false})
 			if ch == "D" and (not latches or latches[-1].y != py):
@@ -294,9 +306,12 @@ func step(dt: float, tilt_x: float, tilt_y: float) -> void:
 	wy *= slow
 	_ox = vx
 	_oy = vy
-	var follow := 1.0 - exp(-GLIDE * (B_DRAG if pushing else 1.0) * dt)
-	_sx += (tilt_x * SPEED - _sx) * follow
-	_sy += ((0.0 if rushing > 0.0 else tilt_y * SPEED) - _sy) * follow
+	var follow := 1.0 - exp(-GLIDE * (B_DRAG if pushing or tow else 1.0) * dt)
+	var pace := SPEED * (B_TOW if tow else 1.0)
+	_lean_x = tilt_x
+	_lean_y = tilt_y
+	_sx += (tilt_x * pace - _sx) * follow
+	_sy += ((0.0 if rushing > 0.0 else tilt_y * pace) - _sy) * follow
 	vx = _sx + wx
 	vy = _sy + wy
 	x += vx * dt
@@ -362,6 +377,7 @@ func step(dt: float, tilt_x: float, tilt_y: float) -> void:
 			check_charge = charge
 			check_shield = shield
 			_clean = true
+			_kept = capsules.filter(func(c): return c.taken)
 			_calm += 1
 			if _calm >= H_BACK:
 				_calm = 0
@@ -448,6 +464,7 @@ func _place() -> void:
 			_aim(t, t.first)
 	for p in plates:
 		_set_plate(p, "firm")
+	tow = {}
 	for p in parts:              # Gelöstes bleibt gelöst
 		if p.state != "set":
 			_bring_home(p)
@@ -460,7 +477,7 @@ func _die(how: String) -> void:
 	timer = 0.9
 	over = 0.0
 	lives -= 1
-	help = mini(H_MOST, help + 1)     # wirkt erst beim nächsten Einsetzen
+	help = 0 if fair else mini(H_MOST, help + 1)     # wirkt erst beim nächsten Einsetzen
 	_calm = 0
 	_clean = false
 	_emit(how, {"x": x, "y": y})
@@ -485,6 +502,10 @@ func _step_lost(dt: float) -> void:
 			_emit("over")
 		else:
 			_place()
+			if fair:
+				for c in capsules:
+					c.taken = _kept.has(c)
+				got = _kept.size()
 			_emit("respawn")
 
 
@@ -530,6 +551,8 @@ func _bring_home(p: Dictionary) -> void:
 	p.t = 0.0
 	p.vx = 0.0
 	p.vy = 0.0
+	p.free = false
+	p.tear = 0.0
 
 
 ## Wände, Schranken, geschlossene Riegel und andere Bauteile halten ein Bauteil auf
@@ -608,8 +631,7 @@ func _hold_part(p: Dictionary) -> void:
 
 
 ## loose → set (im Sockel, man gleitet darüber) oder → lost (abgestürzt, kehrt zurück).
-## Solange die Scheibe ungefähr dahinter ist, geht das Teil dorthin, wohin sie fährt. Wer nur vorbeistreift, stößt es sacht an.
-## Die Scheibe zieht es sanft hinter seine Mitte, sonst wäre es mit Neigung zu fummelig.
+## Das berührte Teil haftet an der Scheibe. Ein zweites und ein eben abgerissenes schiebt sie nur.
 func _step_parts(dt: float) -> void:
 	const R := DISC + B_RADIUS               # sichtbarer Rand der Scheibe, sonst lägen beide sichtbar übereinander
 	pushing = false
@@ -635,22 +657,95 @@ func _step_parts(dt: float) -> void:
 				_bring_home(p)
 				_emit("partback", {"x": p.x, "y": p.y})
 			continue
-		_push_part(p, dt, R)
-		var socket := {}
-		for q in sockets:
-			if not q.full and _dist(q.x - p.x, q.y - p.y) < B_SNAP:
-				socket = q
-				break
-		if socket:
-			_seat(p, socket)
-		elif cell(p.x, p.y) == " ":
-			p.state = "lost"
-			p.t = 0.0
-			_emit("partlost", {"x": p.x, "y": p.y})
-		elif cell(p.x, p.y) == "r":          # sonst könnte ein Teil das Feld in der Ecke verstellen
-			p.state = "lost"
-			p.t = B_RECALL
-			_emit("recall")
+		if is_same(tow, p) or _cling(p, R):
+			_tow_part(p, R, dt)
+		else:
+			_push_part(p, dt, R)
+		_settle(p)
+
+
+## Sockel, Loch und Rückholfeld
+func _settle(p: Dictionary) -> void:
+	var socket := {}
+	for q in sockets:
+		if not q.full and _dist(q.x - p.x, q.y - p.y) < (B_DOCK if is_same(tow, p) else B_SNAP):
+			socket = q
+			break
+	if socket:
+		_seat(p, socket)
+	elif cell(p.x, p.y) == " ":
+		p.state = "lost"
+		p.t = 0.0
+		_emit("partlost", {"x": p.x, "y": p.y})
+	elif cell(p.x, p.y) == "r":          # sonst könnte ein Teil das Feld in der Ecke verstellen
+		p.state = "lost"
+		p.t = B_RECALL
+		_emit("recall")
+
+	if is_same(tow, p) and p.state != "loose":
+		tow = {}
+
+
+## Die Batterie haftet magnetisch an der Scheibe, sobald beide sich berühren, immer nur eine
+func _cling(p: Dictionary, reach: float) -> bool:
+	var d := _dist(p.x - x, p.y - y)
+	if p.free and d > reach + B_FAR:
+		p.free = false
+	if tow or p.free or d > reach + B_NEAR or h > 0.0:
+		return false
+	tow = p
+	p.tear = 0.0
+	_emit("cling")
+	return true
+
+
+func _let_go(p: Dictionary) -> void:
+	tow = {}
+	p.free = true
+	p.vx = 0.0
+	p.vy = 0.0
+
+
+## Sie hängt mit festem Abstand an der Scheibe und folgt ihr wie ein Anhänger. Klemmt sie irgendwo fest und man zieht weiter, reißt sie ab
+func _tow_part(p: Dictionary, reach: float, dt: float) -> void:
+	var ex: float = p.x - x
+	var ey: float = p.y - y
+	var l := _dist(ex, ey)
+	if l == 0.0:
+		l = 1.0
+	if h > 0.0:
+		_let_go(p)
+		return
+	p.vx = (x + ex / l * reach - p.x) / dt
+	p.vy = (y + ey / l * reach - p.y) / dt
+	var v := _dist(p.vx, p.vy)
+	if v > SPEED * 1.2:
+		p.vx *= SPEED * 1.2 / v
+		p.vy *= SPEED * 1.2 / v
+	p.x += p.vx * dt
+	p.y += p.vy * dt
+	_hold_part(p)
+	ex = p.x - x
+	ey = p.y - y
+	l = _dist(ex, ey)
+	if l == 0.0:
+		l = 1.0
+	ex /= l
+	ey /= l
+	var off := l - reach
+	if absf(off) > 1e-6:
+		x += ex * off
+		y += ey * off
+		var side := signf(off)
+		var out := -(vx * ex + vy * ey) * side   # Tempo, mit dem die Scheibe gegen das festsitzende Teil zieht oder drückt
+		if out > 0.0:
+			_brake_x(-ex * out * side)
+			_brake_y(-ey * out * side)
+	var pull := -(_lean_x * ex + _lean_y * ey)
+	p.tear = p.tear + dt if off > 1e-3 and pull > 0.35 else 0.0
+	if p.tear > B_TEAR:
+		_let_go(p)
+		_emit("tear")
 
 
 func _push_part(p: Dictionary, dt: float, reach: float) -> void:
@@ -734,6 +829,8 @@ func _recall() -> void:
 			p.state = "lost"
 			p.t = B_RECALL
 			any = true
+			if is_same(tow, p):
+				tow = {}
 	if any:
 		_emit("recall")
 
@@ -1066,7 +1163,7 @@ func _collect() -> void:
 		c.taken = true
 		got += 1
 		_emit("capsule", {"x": c.x, "y": c.y})
-		if got % CAPSULES_PER_BALL == 0:
+		if not fair and got % CAPSULES_PER_BALL == 0:
 			lives += 1
 			_emit("extra")
 

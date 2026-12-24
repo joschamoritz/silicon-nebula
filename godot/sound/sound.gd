@@ -11,16 +11,25 @@ const FX := {
 	"belt": [0, 0.4], "magnet": [0, 0.35], "crack": [0, 0.05], "drop": [0, 0.05], "piston": [1, 0.08], "shove": [2, 0.2],
 	"crush": [5, 0.3], "charge": [3, 0.2], "gate": [2, 0.12], "check": [3, 0.3], "shot": [2, 0.12], "fall": [5, 0.3],
 	"deny": [1, 0.2], "shotdown": [5, 0.3], "won": [6, 1.0], "poweroff": [6, 1.0], "over": [6, 1.0],
+	"cling": [1, 0.15], "strain": [0, 0.3], "tear": [1, 0.15], "praise": [2, 1.0], "ruf": [5, 1.0], "antwort": [5, 1.0],
 	"nudge": [0, 0.15], "seated": [3, 0.1], "unlock": [3, 0.2], "partlost": [2, 0.1], "recall": [2, 0.2],
 	"partback": [1, 0.1], "antritt": [2, 0.4], "turbo": [3, 0.4], "auslauf": [2, 0.4], "luft": [1, 0.2],
 	"funken": [2, 0.15], "schild": [3, 0.2], "schildweg": [4, 0.2], "strom": [4, 0.3], "heiss": [3, 0.2],
 	"melt": [3, 0.2],
 }
-## Musik kurz zurücknehmen: Zeitpunkt in s, Ziel, Zeitkonstante
+## Klangbild der Musik: im Stand leise und gedämpft, mit dem Tempo laut und offen, auf der Tempostrecke noch kräftiger
+const QUIET := -7.0            ## dB im Stand
+const FULL := -2.0             ## dB bei vollem Tempo, lässt Luft für das Turbostück
+const PUSH := 4.0              ## dB zusätzlich auf dem Turbostück
+const DULL := 1100.0           ## Hz: Tiefpass im Stand
+const CLEAR := 19000.0         ## Hz: Tiefpass bei vollem Tempo
+const TOP := 1.4               ## höchster Wert für tempo
+
+## Musik zurücknehmen: Zeitpunkt in s, Ziel, Zeitkonstante
 const DIP := {
 	"crush": [[0, 0.4, 0.015], [0.5, 1, 0.25]], "fall": [[0, 0.45, 0.015], [0.8, 1, 0.25]],
-	"shotdown": [[0, 0.4, 0.015], [0.6, 1, 0.25]], "won": [[0, 0.35, 0.015], [1.9, 1, 0.25]], "over": [[0, 0.3, 0.015], [1.9, 1, 0.25]],
-	"poweroff": [[0, 0.4, 0.1], [0.95, 0, 0.35], [3.9, 1, 0.6]],
+	"shotdown": [[0, 0.4, 0.015], [0.6, 1, 0.25]], "over": [[0, 0.3, 0.015], [1.9, 1, 0.25]],
+	"won": [[0, 0.5, 0.05], [0.44, 0, 0.22]], "poweroff": [[0, 0.4, 0.1], [0.95, 0, 0.35]],     # danach bleibt es still bis wake()
 }
 
 var on := {"sound": true, "music": true}
@@ -37,6 +46,9 @@ var _dip := [1.0, 0.25]
 var _duck := 1.0
 var _music := 1.0
 var _bright := 0.0
+var _drive := 1.0              ## geglättetes Tempo für Lautstärke und Tiefpass
+var _mild := AudioEffectLowPassFilter.new()
+var _bus := 0
 var _grid := -1
 var _combo := 0
 var _combo_at := -9.0
@@ -44,12 +56,19 @@ var _combo_at := -9.0
 
 func _ready() -> void:
 	_guard()
+	_bus = AudioServer.bus_count
+	AudioServer.add_bus()
+	AudioServer.set_bus_name(_bus, "Musik")
+	AudioServer.set_bus_send(_bus, "Master")
+	_mild.cutoff_hz = CLEAR
+	AudioServer.add_bus_effect(_bus, _mild)
 	_data = JSON.parse_string(FileAccess.get_file_as_string("res://data/sound.json"))
 	for k in _data.tracks:
 		var p := AudioStreamPlayer.new()
 		p.stream = load("res://sound/%s.ogg" % k)
 		p.stream.loop = true
 		p.volume_linear = 0
+		p.bus = "Musik"
 		add_child(p)
 		_tracks[k] = p
 		_level[k] = 0.0
@@ -102,8 +121,8 @@ func position() -> float:
 	return _tracks.lead.get_playback_position() + AudioServer.get_time_since_last_mix()
 
 
-## tempo: 0 (steht) bis 1 (gleitet schnell); in jedem Bild aufrufen
-func update(dt: float, tempo: float) -> void:
+## tempo: 0 (steht) bis 1 (gleitet schnell) und TOP (Turbostück); in jedem Bild aufrufen. Ohne Lauf (Menü) klingt die Musik offen
+func update(dt: float, tempo: float, run := true) -> void:
 	_time += dt
 	if not _tracks.calm.playing:
 		return
@@ -115,7 +134,11 @@ func update(dt: float, tempo: float) -> void:
 		_dip = _dips.pop_front().slice(1)
 	_duck = _near(_duck, _dip[0], dt, _dip[1])
 	_music = _near(_music, 1.0 if on.music else 0.0, dt, 0.03)
-	_bright = _near(_bright, tempo, dt, 0.25)
+	_bright = _near(_bright, minf(1, tempo), dt, 0.25)
+	_drive = _near(_drive, tempo if run else 1.0, dt, 0.12)
+	var open := minf(1, _drive)
+	AudioServer.set_bus_volume_db(_bus, lerpf(FULL, QUIET + FULL, pow(1 - open, 1.3)) + PUSH * maxf(0, _drive - 1) / (TOP - 1))
+	_mild.cutoff_hz = DULL * pow(CLEAR / DULL, open)
 	for k in _tracks:
 		var goal := 1.0
 		var tau := 0.25
@@ -152,9 +175,11 @@ func play(e: Dictionary) -> void:
 		"capsule":             # kleine Glocke im laufenden Akkord; mehrere hintereinander steigen auf
 			_combo = mini(_combo + 1, 7) if _time - _combo_at < 1.2 else 0
 			_combo_at = _time
-			var chords: Array = _data.chords
-			var chord: Array = chords[int(position() / _data.step / 16) % chords.size()]
+			var chord := _chord()
 			file += str(int(chord[_combo % 4]) + 12 * (_combo >> 2))
+		"praise":              # zwei weiche Töne aus dem laufenden Akkord
+			var chord := _chord()
+			file += "%d%d" % [chord[0], chord[2]]
 		"bump":                # je härter, desto lauter und heller
 			var f := clampf(e.get("force", 0.0) / 10, 0, 1)
 			loud = (0.1 + 0.32 * f) / 0.42
@@ -173,6 +198,16 @@ func play(e: Dictionary) -> void:
 		_dips = DIP[e.type].map(func(d): return [_time + d[0], float(d[1]), d[2]])
 	if on.sound and _sing(file, loud, pitch, rank):
 		_last[e.type] = _time
+
+
+func _chord() -> Array:
+	return _data.chords[int(position() / _data.step / 16) % _data.chords.size()]
+
+
+## Nach der Ruhe am Ziel kommt die Musik weich zurück
+func wake() -> void:
+	_dips = []
+	_dip = [1.0, 0.35]
 
 
 ## Tastenton des Menüs

@@ -135,7 +135,7 @@ func _seen(y: float, more := 1.5) -> bool:
 
 func draw_frame(dt: float) -> void:
 	if not Kit.calm:
-		_time += dt
+		_time += dt * (0.4 + 0.6 * _v.strom)       # am Ziel geht der Strom aus: Lüfter laufen aus, Funken hören auf
 	for s in _fuses:
 		var free := not _g.shield and _g.safe <= 0.0
 		s.on = lerpf(s.on, 1.0 if free else 0.0, 1.0 - exp(-(30.0 if _g.shield else 5.0) * dt))
@@ -144,8 +144,9 @@ func draw_frame(dt: float) -> void:
 		var f: Dictionary = r.f
 		var all := _cycle()
 		var s := fmod(_g.clock + f.shift * all, all)
-		r.speed = lerpf(r.speed, f.power, 1.0 - exp(-(9.0 if f.power > r.speed else 4.0) * dt))
-		r.turn += dt * (0.7 + 17.0 * r.speed) * (0.15 if Kit.calm else 1.0)
+		var drive: float = f.power * _v.strom
+		r.speed = lerpf(r.speed, drive, 1.0 - exp(-(9.0 if drive > r.speed else 6.0 if _v.strom < 1.0 else 4.0) * dt))
+		r.turn += dt * (0.7 * _v.strom + 17.0 * r.speed) * (0.15 if Kit.calm else 1.0)
 		var far := ball.distance_to(Vector2(f.x, f.y)) / 9.0
 		if s < Rules.F_ON and r.was >= Rules.F_ON and far < 1.0:
 			_v.cues.append({"type": "luft", "far": far})
@@ -159,7 +160,7 @@ func draw_frame(dt: float) -> void:
 		var now := _g.volley(r)
 		q.load = clampf((now[1] - Rules.R_EVERY * _g.pause + 0.6) / 0.6, 0, 1)
 		q.throw = clampf(1.0 - now[1] / 0.3, 0, 1)
-		q.turn += dt * r.dir * (2.2 + 13.0 * maxf(q.load * q.load, q.throw)) * (0.15 if Kit.calm else 1.0)
+		q.turn += dt * _v.strom * r.dir * (2.2 + 13.0 * maxf(q.load * q.load, q.throw)) * (0.15 if Kit.calm else 1.0)
 		if q.shot != now[0]:
 			q.shot = now[0]
 			var far := ball.distance_to(Vector2(r.x, r.y))
@@ -244,7 +245,7 @@ func _bolt(p: Vector2, q: Vector2, wide: float, chance: float, n: int) -> void:
 	for f in 3:
 		var u := _time * 9.0 + f / 3.0
 		var e := floorf(u)
-		var a := pow(1.0 - (u - e), 0.7)
+		var a := pow(1.0 - (u - e), 0.7) * _v.strom
 		var w := chance + e * 17.3 + f * 71.0
 		var way := _jag(p, q, wide, w, n)
 		_low.line(way, Color(Color("ff6a2a"), a * 0.12), 0.2)
@@ -339,13 +340,15 @@ func _pair(hz: float, w: float) -> Array:
 func _draw_rotor(q: Dictionary) -> void:
 	var r: Dictionary = q.r
 	var at := Vector2(r.x, r.y)
-	var sparks := _g.sparks(r)
+	var sparks: Array[Dictionary] = []
+	if _v.strom >= 0.5:
+		sparks = _g.sparks(r)
 	for f in sparks:
 		_pen.glow(f.x, f.y, 0.5, Color(Color("ff7a3a"), 0.2 * (1.0 - pow(f.u, 3))))
 	_pen.img(_art.zuender, r.x, r.y)
 	_pen.img(_art.kreuz if r.dir > 0.0 else _art.kreuzq, r.x, r.y, 1.0, q.turn)
 	# Aufladen: Entladungen kriechen zwischen Nabe und Rand, erst einzelne, dann ringsum
-	var heat := maxf(q.load, q.throw)
+	var heat: float = maxf(q.load, q.throw) * _v.strom
 	var k0: float = r.x * 5.0 + r.y * 3.0
 	_pen.glow(r.x, r.y, 0.6, Color(Color("ff8a4a"), 0.3 * heat))
 	_pen.glow(r.x, r.y, 0.16, Color(WHITE, 0.9 * heat))

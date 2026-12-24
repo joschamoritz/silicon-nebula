@@ -14,10 +14,6 @@ static func link(id: String) -> String:
 	return (LINKS_EN if Words.english else LINKS)[id]
 
 
-static func domain(id: String) -> String:
-	return link(id).get_slice("//", 1).get_slice("/", 0).trim_prefix("www.") if link(id) else "Adresse fehlt noch"
-
-
 ## Drittkomponenten alphabetisch: n Name, l Lizenz, c Urheber. Godot selbst hat eine eigene Seite.
 static func parts() -> Array[Dictionary]:
 	if _parts:

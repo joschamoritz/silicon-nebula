@@ -385,6 +385,18 @@ func wrap(t: String, width: float, size: float, weight: int, gap := 0.0) -> Arra
 	return best
 
 
+## Umbruch, der jede Zeile füllt
+func lines(t: String, width: float, size: float, weight: int) -> Array:
+	var out := [""]
+	for w in t.split(" "):
+		var more: String = w if out[-1] == "" else out[-1] + " " + w
+		if out[-1] == "" or wide(more, size, weight) <= width:
+			out[-1] = more
+		else:
+			out.append(w)
+	return out
+
+
 ## Wie cubic-bezier in CSS
 static func ease_css(x: float, x1: float, y1: float, x2: float, y2: float) -> float:
 	var lo := 0.0

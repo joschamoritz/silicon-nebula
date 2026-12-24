@@ -16,14 +16,25 @@ const GROOVE := Color("3b3a37")   ## leere Laderille
 const DOCK := 0.22
 const GRIP := [0.26, 0.44]
 const PINS := [0.52, 0.62, 0.72]
-const LAMP := 0.86
-## Abschalten im letzten Level: erst fallen die Abschnitte der Platine von außen nach innen ab, dann der Schalter
+const LAMP := 1.45
+## Abschalten im letzten Level: Der Schalter dreht, dann geht den Teilen der Strom aus wie an den anderen Zielen, nur langsamer, zuletzt dem Kern
 const OFF_DOCK := 0.35
 const OFF_TURN := 0.55
 const OFF_CLICK := 0.95
-const OFF_ZONES := [1.15, 1.40, 1.65, 1.90, 2.15]
+const OFF_PARTS := 1.15
+const OFF_PACE := 0.72
 const OFF_CORE := 2.6
 const OFF_DARK := 3.1
+## Ruhe am Ziel: Jedem Teil geht zu seiner Zeit der Strom aus, das fernste zuerst. Nur der Sockel bleibt an
+const REST_SLOW := [0.3, 1.1]
+const REST_OFF := [0.45, 1.2]
+## Anfang der Geschichte: Ein Signal läuft vom ausgeschalteten Kern hinab zur Scheibe, die Kamera fliegt mit
+const TALE_RING := 0.9
+const TALE_GO := 1.15
+const TALE_THERE := 5.7
+const TALE_END := 6.1
+const TALE_CUT := 2.1          ## so früh geht es bei ruhiger Darstellung ins Level
+const TALE := -1               ## Levelnummer des Anfangs, seine Bilder liegen in art/level0
 
 var g: Rules
 var nr := 0
@@ -32,6 +43,8 @@ var cam := Vector2.ZERO
 var _framed := false
 var tall := 8.0
 var charged := 0.0
+var strom := 1.0               ## Strom in den Bauteilen, fällt am Ziel auf 0
+var tale_t := 0.0              ## Sekunden seit Beginn des Anfangs
 var last := false             ## letztes Level: am Ziel sitzt der Hauptschalter
 var layers := {}
 var machines: Machines
@@ -56,10 +69,14 @@ var _route_len := 0.0
 var _chunks: Array[ShaderMaterial] = []
 var _charge_tone := BONE
 var _boards: Array[Fields] = []
-var _shown: Array[String] = []  ## je Abschnitt der Pfad, der gerade zu sehen ist
+var _pieces: Array[Dictionary] = []  ## Bilder der Platine, wie Stage.pieces. Bei Leveln ohne path, der hängt an der Steuerung
+var _shown: Array[String] = []  ## je Bild der Pfad, der gerade zu sehen ist
 var _slabs: Slabs
 var _tilt := false
-var _night: Fields
+var _rest: Fields
+var _way := 0.0                ## Weg der Kamera im Anfang, 0 bis 1
+var _praise: Praise
+var _lamps := Vector2i(0, 1)   ## der wievielte Platz im Kapitel und wie viele es hat
 var _trays: Array[Array] = []
 var _eye := Vector2.ZERO
 
@@ -69,22 +86,34 @@ func steer(tilt: bool) -> void:
 	_tilt = tilt
 
 
-func setup(rules: Rules, level: int, final: bool, slabs: Slabs) -> void:
+## stage: zusammengesetzte Platine einer Etappe, dann zählt level nicht
+func setup(rules: Rules, level: int, final: bool, slabs: Slabs, stage: Stage = null) -> void:
 	g = rules
 	nr = level
-	last = final
+	last = final or level == TALE
+	if level != TALE and not stage:
+		var zone: Array = Pages.ZONES[Pages.zone(level + 1)]
+		_lamps = Vector2i(level + 1 - zone[1], zone[2] - zone[1] + 1)
 	_slabs = slabs
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var dir := "res://art/level%d/" % (level + 1)
-	for i in Slabs.span(0, g.rows.size() - 1, g.rows.size()):
+	if stage:
+		_pieces = stage.pieces
+	else:
+		for i in Slabs.span(0, g.rows.size() - 1, g.rows.size()):
+			var all := Rect2(-5.5, i * Slabs.ROWS - 0.5, 11, Slabs.ROWS)
+			_pieces.append({"at": all.position, "size": all.size, "cut": all})
+	for p in _pieces:
 		var chunk := Fields.make(self, "board", 0)
-		chunk.position = Vector2(-5.5, i * Slabs.ROWS - 0.5)
-		chunk.add(Rect2(0, 0, 11, Slabs.ROWS))
+		chunk.position = p.at
+		chunk.add(Rect2(p.cut.position - p.at, p.cut.size), Color.WHITE, Rect2((p.cut.position - p.at) / p.size, p.cut.size / p.size))
 		chunk.shader.set_shader_parameter("origin", chunk.position)
 		chunk.hide()
 		_boards.append(chunk)
 		_shown.append("")
-	var plan: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir + "plan.json"))
+	var plan: Dictionary = stage.plan if stage else JSON.parse_string(FileAccess.get_file_as_string(dir + "plan.json"))
+	if stage:
+		_print(stage.marks)
 	var way: Array = plan.main
 	for k in range(1, way.size()):
 		var a := Vector2(way[k - 1][0] - 5.0, way[k - 1][1])
@@ -92,7 +121,7 @@ func setup(rules: Rules, level: int, final: bool, slabs: Slabs) -> void:
 		_route.append({"a": a, "b": b, "at": _route_len, "len": a.distance_to(b)})
 		_route_len += a.distance_to(b)
 	# Name, Bild, Reihenfolge, additiv
-	for l in [["socket", "socket", 10, false], ["corner", "check", 10, false], ["pulse", "glow", 11, true], ["pins0", "pins0", 11, true], ["pins1", "pins1", 11, true], ["pins2", "pins2", 11, true],
+	for l in [["socket", "socket", 10, false], ["corner", "check", 10, false], ["hole", "seathole", 11, false], ["pulse", "glow", 11, true], ["pins0", "pins0", 11, true], ["pins1", "pins1", 11, true], ["pins2", "pins2", 11, true],
 			["lamp", "seatlamp", 12, true], ["reached", "glow", 15, true], ["beacon", "glow", 20, true], ["blade_shade", "bladeshade", 20, false], ["cell_shade", "shade", 20, false], ["blade", "blade", 22, false],
 			["blade_light", "bladelight", 24, true], ["disc_shade", "shade", 30, false], ["cell_glow", "glow", 31, true], ["under", "glow", 40, true], ["jaw", "jaw", 45, false], ["cell", "cell", 90, false],
 			["disc", "disc/spiel-ring", 100, false], ["blur", "disc/spiel-wisch", 105, false], ["rotor", "disc/spiel-rotor", 110, false], ["shine", "disc/spiel-licht", 115, false], ["hub", "disc/spiel-nabe", 120, false], ["ring", "disc/rille", 130, true], ["bloom", "glow", 140, true],
@@ -119,20 +148,15 @@ func setup(rules: Rules, level: int, final: bool, slabs: Slabs) -> void:
 		_air = Air.new(self)
 	if g.solders:
 		_solder = Solder.new(self)
-	if last:
-		_night = Fields.make(self, "night", 95)
-		_night.add(Rect2(g.exit_x - 45.0, g.exit_y - 45.0, 90, 90))
-		_night.shader.set_shader_parameter("heart", Vector2(g.exit_x, -g.exit_y))
-		_night.hide()
+	_praise = Praise.new(self, plan.get("praise", []))
 
 
 ## Hält die Platine rund um die Kamera und um den Kontrollpunkt bereit, zu dem ein Verlust zurückführt
 func _load_board() -> void:
-	var n := g.rows.size()
-	var seen := Slabs.span(cam.y - tall - 0.5, cam.y + tall + 0.5, n)
+	var seen := _near(cam.y - tall - 0.5, cam.y + tall + 0.5)
 	var need := {}
-	for i in seen + Slabs.span(cam.y - tall - Slabs.ROWS, cam.y + tall + Slabs.ROWS, n) + Slabs.span(g.check_y - tall * 1.2, g.check_y + tall, n):
-		need[i] = Slabs.path(nr, i, _tilt)
+	for i: int in seen + _near(cam.y - tall - Slabs.ROWS, cam.y + tall + Slabs.ROWS) + _near(g.check_y - tall * 1.2, g.check_y + tall):
+		need[i] = _pieces[i].path if _pieces[i].has("path") else Slabs.path(nr, i, _tilt)
 	_slabs.hold("view", need.values())
 	_chunks.clear()
 	for i in _boards.size():
@@ -154,6 +178,28 @@ func _load_board() -> void:
 			b.queue_redraw()
 			b.show()
 		_chunks.append(b.shader)
+
+
+## Bilder, die die Reihen von a bis b berühren
+func _near(a: float, b: float) -> Array:
+	return range(_pieces.size()).filter(func(i): return _pieces[i].cut.position.y <= b and _pieces[i].cut.end.y >= a)
+
+
+## Nummern der Etappe und ihrer Kontrollpunkte, im Weiß des Bestückungsdrucks. Im Schild sind sie ausgespart
+func _print(marks: Array[Dictionary]) -> void:
+	var pen := Node2D.new()
+	pen.z_index = 1
+	pen.scale = Vector2.ONE / 100.0
+	add_child(pen)
+	pen.draw.connect(func():
+		for m in marks:
+			var font := Kit.font(700 if m.plate else 600, 0)
+			var size := 62 if m.plate else 42
+			var wide := font.get_string_size(m.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+			if m.plate and wide > 58:
+				size = roundi(size * 58 / wide)
+				wide = 58
+			pen.draw_string(font, Vector2(m.x * 100 - wide / 2, m.y * 100 - (62 - size) * 0.36 if m.plate else m.y * 100), m.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color("101214") if m.plate else Color("dfe2e1")))
 
 
 ## Unter jeder Reihe Sprungfedern liegt eine gemeinsame Schale
@@ -208,11 +254,11 @@ func event(e: Dictionary) -> void:
 		"crush":
 			_shake = 0.25
 			flare(1.0, Machines.SHOT)
+		"praise": _praise.light(e.y)
 		"won": _seat = {"x": g.x, "y": g.y, "t": 0.0}
 
 
 func draw_frame(dt: float) -> void:
-	t += 0.0 if Kit.calm else dt        # stehende Zeit hält alles an, was nur schmückt
 	for l in layers.values():
 		l.clear()
 	var done := 0.0                       # Zeit seit dem Ziel
@@ -231,10 +277,17 @@ func draw_frame(dt: float) -> void:
 		if last and before < OFF_DOCK and done >= OFF_DOCK:
 			flare(0.35, BONE)
 	var off := done if last else 0.0      # Zeit seit dem Abschalten
+	var quiet := 0.0 if _seat.is_empty() else REST_OFF[0] + (done - OFF_PARTS) * OFF_PACE if last else done
+	var slow := _ramp(REST_SLOW[0], REST_SLOW[1], quiet)
+	strom = 1.0 - _ramp(REST_OFF[0], REST_OFF[0] + 0.5, quiet)
+	t += 0.0 if Kit.calm else dt * (1.0 - slow)        # stehende Zeit hält alles an, was nur schmückt
+	if nr == TALE:
+		_tell(dt)
 	_move_camera(dt, pos, off)
-	_draw_disc(dt, pos, speed, off)
+	_draw_disc(dt, pos, speed, off, slow)
 	_draw_parts(dt, pos)
-	machines.draw_frame(dt, pos, off > 0.0)
+	machines.draw_frame(dt, pos, quiet > REST_OFF[0])
+	_praise.draw_frame(dt)
 	if _track:
 		_track.draw_frame(dt)
 	if _latch:
@@ -248,6 +301,86 @@ func draw_frame(dt: float) -> void:
 	else:
 		_draw_goal(done)
 	_light(pos, 1.0 - _ramp(OFF_CORE, OFF_DARK, off))
+	if quiet > REST_SLOW[0]:
+		_go_quiet(quiet, _ramp(OFF_CORE, OFF_DARK, off))
+
+
+## Anfang: Der Ruf läuft mit der Kamera die Hauptleitung hinab
+func _tell(dt: float) -> void:
+	var before := tale_t
+	tale_t += dt
+	_way = 0.0 if Kit.calm else _ramp(TALE_GO, TALE_THERE, tale_t)
+	if before < TALE_RING - 0.2 and tale_t >= TALE_RING - 0.2:
+		cues.append({"type": "ruf"})
+	var there := TALE_CUT if Kit.calm else TALE_THERE
+	if before < there and tale_t >= there:
+		cues.append({"type": "antwort"})
+		flare(0.8, CELL)
+	var k := _ramp(TALE_GO - 0.25, TALE_GO, tale_t) * (1.0 - _ramp(TALE_THERE - 0.1, TALE_THERE + 0.15, tale_t))
+	if Kit.calm or k < 0.01:
+		return
+	var y := lerpf(g.exit_y, g.y, _way)
+	for s in _route:
+		if y <= s.a.y and y >= s.b.y and s.a.y != s.b.y:
+			var x := lerpf(s.a.x, s.b.x, (s.a.y - y) / (s.a.y - s.b.y))
+			layers.pulse.put(x, y, 1.15, 1.15, 0.0, Color("ffc860"), k)
+			layers.pulse.put(x, y, 0.42, 0.42, 0.0, Color.WHITE, k)
+			return
+
+
+## Rechnet am fertigen Bild: Was keinen Strom mehr hat, bleibt grau und dunkel stehen
+func _go_quiet(quiet: float, core: float) -> void:
+	if not _rest:
+		_rest = Fields.make(self, "rest", 200)
+		_rest.add(Rect2(g.exit_x - 45.0, g.exit_y - 45.0, 90, 90))
+		_rest.shader.set_shader_parameter("heart", Vector2(g.exit_x, g.exit_y))
+		_rest.shader.set_shader_parameter("rows", float(g.rows.size()))
+		_rest.shader.set_shader_parameter("still", 1.0 if Kit.calm else 0.0)
+		_rest.shader.set_shader_parameter("plan", _rest_plan(tall * 1.3 if last else tall * 2.0 - 3.0))
+	_rest.shader.set_shader_parameter("zeit", quiet)
+	_rest.shader.set_shader_parameter("kern", core)
+
+
+## Wann welches Feld ausgeht: Bänder und Abgründe je als Ganzes, einzelne Bauteile leicht versetzt, Leitungen fließend zum Ziel hin
+func _rest_plan(far: float) -> ImageTexture:
+	var high := g.rows.size()
+	var im := Image.create(11, high, false, Image.FORMAT_R8)
+	var seen := {}
+	var kind := func(c: int, y: int) -> String:
+		var ch: String = g.rows[y][c]
+		return ch if "<>nv".contains(ch) else " " if Machines.PIT.contains(ch) else "=" if "=*".contains(ch) else ""
+	var way := func(c: int, y: int) -> float: return Vector2((c - 5 - g.exit_x) * 0.6, y - g.exit_y).length()
+	var put := func(at: Vector2i, d: float, late: float) -> void:
+		var s: float = REST_OFF[0] + (REST_OFF[1] - REST_OFF[0]) * (1.0 - clampf((d - 1.2) / (far - 1.2), 0, 1)) + late
+		im.set_pixelv(at, Color(clampf((s - 0.4) / 1.2, 0, 1), 0, 0))
+	for y in high:
+		for c in 11:
+			var at := Vector2i(c, y)
+			if seen.has(at):
+				continue
+			var own: String = kind.call(c, y)
+			if own == "":
+				put.call(at, way.call(c, y), 0.0 if ".#EK".contains(g.rows[y][c]) else (Machines._hash(c, y) - 0.5) * 0.25)
+				continue
+			var part: Array[Vector2i] = [at]
+			seen[at] = true
+			var sum := 0.0
+			var n := 0
+			var i := 0
+			while i < part.size():
+				var d: float = way.call(part[i].x, part[i].y)
+				if d < far:
+					sum += d
+					n += 1
+				for step: Vector2i in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+					var q := part[i] + step
+					if q.x >= 0 and q.x < 11 and q.y >= 0 and q.y < high and not seen.has(q) and kind.call(q.x, q.y) == own:
+						seen[q] = true
+						part.append(q)
+				i += 1
+			for q in part:
+				put.call(q, sum / n if n else far, (Machines._hash(c, y) - 0.5) * 0.15)
+	return ImageTexture.create_from_image(im)
 
 
 func flare(power: float, color: Color) -> void:
@@ -257,7 +390,7 @@ func flare(power: float, color: Color) -> void:
 
 func _move_camera(dt: float, pos: Vector2, off: float) -> void:
 	var size := get_viewport_rect().size
-	var half := minf(5.5, maxf(WIDE / 2.0, 9.0 * size.x / size.y / 2.0)) * (1.0 if Kit.calm else 1.0 - 0.26 * _ramp(0.1, 1.3, off))
+	var half := minf(5.5, maxf(WIDE / 2.0, 9.0 * size.x / size.y / 2.0)) * (1.0 - 0.26 * pow(1.0 - minf(1.0, _way * 4.0), 2) if nr == TALE else 1.0 if Kit.calm else 1.0 - 0.26 * _ramp(0.1, 1.3, off))
 	tall = half * size.y / size.x
 	var speed_y := 0.0 if _seat else g.vy
 	var aim := Vector2(clampf(pos.x * 0.75, -5.5 + half, 5.5 - half),
@@ -268,6 +401,8 @@ func _move_camera(dt: float, pos: Vector2, off: float) -> void:
 		cam = aim
 		_framed = true
 	cam = cam.lerp(aim, 1.0 - exp(-5.0 * dt))
+	if nr == TALE:
+		cam = Vector2(0, lerpf(g.exit_y + tall * 0.30, aim.y, _way))
 	_shake = 0.0 if Kit.calm else maxf(0.0, _shake - dt * 0.8)
 	_eye = cam + Vector2(randf() - 0.5, randf() - 0.5) * _shake
 	var px := size.x / (2.0 * half)
@@ -278,7 +413,7 @@ func _move_camera(dt: float, pos: Vector2, off: float) -> void:
 		common(m)
 
 
-func _draw_disc(dt: float, pos: Vector2, speed: float, off: float) -> void:
+func _draw_disc(dt: float, pos: Vector2, speed: float, off: float, slow: float) -> void:
 	var ok := g.state != "broken"
 	var h := 0.0 if _seat else g.h
 	var fall := minf(0.0, h)
@@ -290,7 +425,7 @@ func _draw_disc(dt: float, pos: Vector2, speed: float, off: float) -> void:
 	if not Kit.calm:
 		_turn = lerpf(_turn, 0.5 + 1.6 * (1.0 - exp(-speed / 3.0)), 1.0 - exp(-4.0 * dt))
 		_blur = lerpf(_blur, smoothstep(1.0, 5.5, speed) * power, 1.0 - exp(-6.0 * dt))
-	_spin -= dt * _turn * power
+	_spin -= dt * _turn * power * (1.0 - slow)
 	if charge != "":
 		_charge_tone = Machines.TONE[charge]
 	charged = lerpf(charged, 1.0 if charge != "" else 0.0, 1.0 - exp(-10.0 * dt))
@@ -395,6 +530,7 @@ func _draw_parts(dt: float, pos: Vector2) -> void:
 		elif absf(at.y - cam.y) > tall + 1.0:
 			continue
 		else:
+			_eaten.erase(i)            # in der Endlosrunde kommen ungesicherte Zellen zurück
 			layers.cell_shade.put(at.x + 0.06, at.y + 0.08, 0.72, 0.72)
 		layers.cell.put(at.x, at.y, s * 0.5, s * 0.5)
 		layers.cell_glow.put(at.x, at.y, s * 1.25, s * 1.25, 0.0, CELL, 0.36 * (1.0 if Kit.calm else 0.9 + 0.1 * sin(t * 2.2 + i * 1.7)))
@@ -438,17 +574,18 @@ func _draw_goal(done: float) -> void:
 		var a := (i + 0.5) * TAU / 4.0
 		layers.jaw.put(at.x + cos(a) * reach, at.y - sin(a) * reach, 1.15, 1.15, a)
 	for i in 3:
-		var s: float = PINS[0 if Kit.calm else i]
+		var s: float = PINS[0 if Kit.calm else 2 - i]
 		var k := 0.45 * _ramp(s, LAMP, done) if Kit.calm else _ramp(s, s + 0.08, done) * (1.0 - 0.55 * _ramp(s + 0.1, s + 0.45, done))
 		if k > 0.01:
 			layers["pins%d" % i].put(at.x, at.y, 2.3, 2.3, 0.0, CELL, k)
-	var step := nr * 9 / 14                # neun Leuchten für die vierzehn Level vor dem letzten
-	for i in 9:
-		var k := 1.2 if i < step else 0.0
-		if i == step:
+	for i in _lamps.y:                     # eine Leuchte je Level des Kapitels
+		var x := at.x + (i - (_lamps.y - 1) / 2.0) * 0.24
+		layers.hole.put(x, at.y - 0.903, 0.17, 0.17)
+		var k := 1.2 if i < _lamps.x else 0.0
+		if i == _lamps.x:
 			k = 1.8 * _ramp(LAMP, LAMP + 0.1, done) - 0.6 * _ramp(LAMP + 0.12, LAMP + 0.4, done)
 		if k > 0.01:
-			layers.lamp.put(at.x - 0.611 + i * 0.1527, at.y - 0.903, 0.2, 0.2, 0.0, CELL, k)
+			layers.lamp.put(x, at.y - 0.903, 0.27, 0.27, 0.0, CELL, k)
 
 
 ## Hauptschalter im letzten Level: Die Scheibe rastet als Drehknopf ein und dreht den Ring von I auf O
@@ -458,21 +595,20 @@ func _draw_switch(off: float) -> void:
 	var way := -turn * TAU / 4.0
 	layers.main.put(g.exit_x, g.exit_y, 2.7, 2.7)
 	layers.main_ring.put(g.exit_x, g.exit_y, 2.7, 2.7, way)
+	var gap := 0.8 * _ramp(OFF_DOCK - 0.1, OFF_DOCK + 0.1, off) * glow
+	if nr == TALE:
+		gap = 1.1 * _ramp(TALE_RING - 0.5, TALE_RING, tale_t) * (1.0 - _ramp(TALE_GO + 0.3, TALE_GO + 1.0, tale_t))
 	for l in [["main_slit", glow, way], ["main_on", 0.9 * (1.0 - turn), 0.0], ["main_off", 0.9 * _ramp(OFF_CLICK - 0.02, OFF_CLICK + 0.1, off) * glow, 0.0],
-			["main_sign", 0.85 * (1.0 - _ramp(0.0, OFF_DOCK, off)), 0.0], ["main_gap", 0.8 * _ramp(OFF_DOCK - 0.1, OFF_DOCK + 0.1, off) * glow, 0.0]]:
+			["main_sign", 0.85 * (1.0 - _ramp(0.0, OFF_DOCK, off)), 0.0], ["main_gap", gap, 0.0]]:
 		if l[1] > 0.01:
 			layers[l[0]].put(g.exit_x, g.exit_y, 2.7, 2.7, l[2], CELL, l[1])
 	layers.beacon.put(g.exit_x, g.exit_y, 1.7, 1.7, 0.0, CELL, 0.22 * glow)
-	if off > 0.0:
-		_night.show()
-		_night.shader.set_shader_parameter("zone", PackedFloat32Array(OFF_ZONES.map(func(z): return _ramp(OFF_ZONES[0], OFF_CORE, off) if Kit.calm else _ramp(z, z + 0.14, off))))
-		_night.shader.set_shader_parameter("core", 1.0 - glow)
 
 
 ## Neun Lichter: die Scheibe, dann das Nächstgelegene. Dazu die drei nächsten Schranken
 func _light(pos: Vector2, glow: float) -> void:
 	var near: Array[Dictionary] = [{"x": g.exit_x, "y": g.exit_y, "r": 2.4, "k": 0.7 * glow, "c": CELL}]
-	for s in g.bullets:
+	for s in g.bullets if strom == 1.0 else []:
 		near.append({"x": s.x, "y": s.y, "r": 1.5, "k": 0.8, "c": Machines.SHOT})
 	for k in machines.pads:
 		near.append({"x": k.x, "y": k.y, "r": 1.6, "k": 0.6 * GLOW, "c": Machines.TONE[k.color]})
