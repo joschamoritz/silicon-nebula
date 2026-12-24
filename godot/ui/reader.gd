@@ -44,7 +44,7 @@ func _init(d: Dictionary, k: Kit) -> void:
 		if b.has("row"):
 			_rows.append(Vector2(y - b.before, y))
 		var h: float = p.get_line_count() * b.lh * b.size
-		_list.append({"p": p, "y": y, "h": h, "lift": extra / 2, "color": b.color, "row": b.get("row", -1), "end": b.has("end")})
+		_list.append({"t": b.t, "p": p, "y": y, "h": h, "lift": extra / 2, "color": b.color, "row": b.get("row", -1), "end": b.has("end")})
 		y += h
 		room = b.after
 		if b.has("end"):
@@ -86,6 +86,19 @@ func row(p: Vector2) -> int:
 			if y >= _rows[i].x and y < _rows[i].y:
 				return i
 	return -1
+
+
+## Absätze für Bildschirmleser: t, Lage r, row (antippbare Zeile, sonst -1), at (Rollstand, bei dem er oben steht). Name und Lizenz einer Zeile gehören zusammen
+func said() -> Array:
+	var out := []
+	for i in _list.size():
+		var q := _list[i]
+		if q.end:
+			continue
+		var kind: String = ", " + _list[i + 1].t if q.row >= 0 else ""
+		var h: float = _rows[q.row].y - _rows[q.row].x if q.row >= 0 else q.h
+		out.append({"nr": i, "t": q.t + kind, "row": q.row, "at": q.y - PAD.y, "r": Rect2(rect.position.x + PAD.x, rect.position.y + q.y - at, rect.size.x - PAD.x - PAD.z, h)})
+	return out
 
 
 ## Berührung beginnt. Hält ein rollender Text an, löst sie keine Zeile aus.

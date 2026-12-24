@@ -121,6 +121,7 @@ func setup(main: Node) -> void:
 	_dark.color = Color("050606")
 	_dark.mouse_filter = MOUSE_FILTER_IGNORE
 	_dark.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	add_child(Voice.new(self))        # vor allem Gezeichneten: Hinter unsichtbaren Knoten bricht der Bildschirmleser ab
 	add_child(_dark)
 	stage = _box(self)
 	_cam = _box(stage)
@@ -856,6 +857,8 @@ func _hint(dt: float) -> void:
 			var v := smoothstep(0, 0.45, _hint_at) if _hint_at < 0.62 else -2.2 * q * q * q - 1.2 * q * q
 			_dip = 16 * v
 			live = maxf(0, v) * 0.6
+	else:
+		_dip = 0                       # die Einstellung kann sich im laufenden Spiel ändern
 	if not busy and live != _live:
 		_live = live
 		_slot.queue_redraw()
@@ -1316,6 +1319,8 @@ func _process(delta: float) -> void:
 		_turn = lerpf(_turn, want, 1 - exp(-4 * dt))
 		_blur = lerpf(_blur, smoothstep(0.1, 0.8, maxf(_boost, _ins) if start else _boost), 1 - exp(-6 * dt))
 		_spin = fposmod(_spin - dt * _turn, 360)
+	else:
+		_blur = 0
 	for f in _fans:
 		f.rotor.rotation_degrees = _spin
 		f.rotor.modulate.a = 1 - 0.62 * _blur

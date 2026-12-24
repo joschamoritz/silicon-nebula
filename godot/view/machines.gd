@@ -368,7 +368,12 @@ func _build_sheet() -> void:
 	_state_map = ImageTexture.create_from_image(_state)
 	_sheet.shader.set_shader_parameter("state", _state_map)
 	_sheet.shader.set_shader_parameter("rows", float(_g.rows.size()))
-	_sheet.shader.set_shader_parameter("still", 1.0 if Kit.calm else 0.0)
+
+
+## Reduzierte Bewegung, auch wenn sie erst in der Pause eingeschaltet wurde
+func calm() -> void:
+	if _sheet:
+		_sheet.shader.set_shader_parameter("still", 1.0 if Kit.calm else 0.0)
 
 
 func _draw_sheet(dt: float) -> void:

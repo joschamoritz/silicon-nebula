@@ -153,10 +153,14 @@ func _process(delta: float) -> void:
 
 
 ## Trefferfläche 52 x 52, größer als die Taste
+func key_area() -> Rect2:
+	return Rect2(size.x - 56, top, 52, 52)
+
+
 func _input(e: InputEvent) -> void:
 	if not visible or not (e is InputEventScreenTouch or e is InputEventScreenDrag):
 		return
-	var inside := Rect2(size.x - 56, top, 52, 52).has_point(e.position)
+	var inside := key_area().has_point(e.position)
 	if e is InputEventScreenTouch and e.pressed:
 		if inside and _finger < 0:
 			_finger = e.index
