@@ -23,6 +23,9 @@ concurrency: testflight
 env:
   GODOT: 4.8-stable
   TEMPLATES: 4.8.stable
+  # Game Center: feste Ausgabe von github.com/xibbon/GodotApplePlugins (MIT)
+  PLUGIN: 2d9c470e5ad3cddf49bc35f18a3defcd60f30a40
+  PLUGIN_SHA256: befe7a1266c35fd8f040bb49beb0694ed4bee54222e23d8a2a11698d7f679a63
 
 jobs:
   export:
@@ -43,6 +46,16 @@ jobs:
           unzip -qj "Godot_v${GODOT}_export_templates.tpz" templates/ios.zip templates/version.txt -d "$target"
           test "$(cat "$target/version.txt")" = "$TEMPLATES"
           echo "GD=$PWD/Godot_v${GODOT}_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Erweiterung für Game Center laden
+        run: |
+          zip="$RUNNER_TEMP/plugin.zip"
+          curl -fsSLo "$zip" "https://github.com/xibbon/GodotApplePlugins/releases/download/build-$PLUGIN/GodotApplePlugins-addons-$PLUGIN.zip"
+          echo "$PLUGIN_SHA256  $zip" | sha256sum --check --strict
+          unzip -q "$zip" 'dist/addons/GodotApplePluginsGameCenter/*' 'dist/addons/GodotApplePluginsRuntime/*' -d "$RUNNER_TEMP/plugin"
+          mkdir -p godot/addons && mv "$RUNNER_TEMP"/plugin/dist/addons/* godot/addons/
+          # Die Mac-Fassungen braucht das iPhone nicht
+          rm -rf godot/addons/*/bin/*.framework godot/addons/*/bin/*.framework.dSYM
 
       - name: Bilder einlesen
         run: |
@@ -81,6 +94,11 @@ jobs:
           grep -q "developmentRegion = de;" "$project" && grep -q "path = de.lproj" "$project"
           grep -A1 CFBundleDevelopmentRegion "$plist" | grep -q ">de<"
           cat "$GITHUB_WORKSPACE/godot/app/calm.cpp" >> "$(find . -name dummy.cpp)"
+          # Ohne Berechtigung und eingebettete Erweiterung bliebe Game Center stumm
+          grep -q com.apple.developer.game-center "$(find . -name '*.entitlements' -not -path '*.xcframework/*')"
+          for f in GodotApplePluginsGameCenter SwiftGodotRuntime; do
+            test -n "$(find . -type d -name "$f.xcframework")" && grep -q "$f.xcframework" "$project"
+          done
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/ios.tgz" ios
 
       - uses: actions/upload-artifact@v7
@@ -111,6 +129,12 @@ jobs:
           # Ohne Startbild und Szenen startet eine mit dem iOS-27-SDK gebaute App nicht
           plutil -p "$app/Info.plist" | grep -E "DTSDKName|UILaunchStoryboardName|UIApplicationSceneManifest"
           plutil -extract UIApplicationSceneManifest xml1 -o /dev/null "$app/Info.plist" && plutil -extract UILaunchStoryboardName raw "$app/Info.plist"
+          ls "$app/Frameworks" | tee "$RUNNER_TEMP/frameworks.txt"
+          grep -q GodotApplePluginsGameCenter "$RUNNER_TEMP/frameworks.txt" && grep -q SwiftGodotRuntime "$RUNNER_TEMP/frameworks.txt"
+          # Berechtigungen stehen in der Signatur. Der Upload übernimmt sie nur aus einer signierten App, darum hier vorläufig signieren
+          for f in "$app/Frameworks/"*; do codesign --force --sign - "$f"; done
+          codesign --force --sign - --entitlements "$(find ios -name '*.entitlements' -not -path '*.xcframework/*')" "$app"
+          codesign -d --entitlements - --xml "$app" | grep -q com.apple.developer.game-center
           du -sh "$RUNNER_TEMP/SiliconNebula.xcarchive/Products/Applications/"*
 
       - name: Signieren und zu TestFlight hochladen
@@ -137,6 +161,15 @@ jobs:
           <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
           PLIST
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/SiliconNebula.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
-            -exportPath "$RUNNER_TEMP/out" -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/key.p8" -authenticationKeyID "$KEY" -authenticationKeyIssuerID "$ISSUER"
+          export_app() {
+            xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/SiliconNebula.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+              -exportPath "$RUNNER_TEMP/$1" -allowProvisioningUpdates \
+              -authenticationKeyPath "$RUNNER_TEMP/key.p8" -authenticationKeyID "$KEY" -authenticationKeyIssuerID "$ISSUER"
+          }
+          # Erst nur auf dem Mac signieren und nachsehen, ob die Berechtigung noch da ist, dann hochladen
+          plutil -replace destination -string export "$RUNNER_TEMP/export.plist"
+          export_app pruefung
+          unzip -q "$RUNNER_TEMP"/pruefung/*.ipa -d "$RUNNER_TEMP/ipa"
+          codesign -d --entitlements - --xml "$RUNNER_TEMP"/ipa/Payload/*.app | grep -q com.apple.developer.game-center
+          plutil -replace destination -string upload "$RUNNER_TEMP/export.plist"
+          export_app out

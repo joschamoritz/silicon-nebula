@@ -8,3 +8,6 @@
 *.p12
 *.mobileprovision
 .env
+
+# Wird beim Bauen geladen, siehe testflight.yml
+/godot/addons/
