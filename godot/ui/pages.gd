@@ -894,19 +894,27 @@ func _foot(fresh_: bool) -> Dictionary:
 func _loop(m: String) -> Dictionary:
 	match m:
 		"clear":
-			return _panel({"main": "onward", "head": [Words.t("Etappe %s geschafft", [run.stage]), "Ohne Verlust: Eine Scheibe ist zurück." if run.back else "Ohne Verlust gibt es mehr Punkte." if run.stage == 1 else ""], "name": "Punkte gesamt",
-				"from": run.points - run.won, "to": run.points, "lives": run.lives, "back": run.back, "cols": [["+" + number(run.won), "Diese Etappe"], [str(run.cells), "Zellen"], [times(run.next), "Serie"]], "split": [0, 0.42, 0.7, 1]})
+			return _panel({"main": "onward", "head": [Words.t("Etappe %s geschafft", [run.stage]), "Ohne Verlust: Eine Scheibe ist zurück." if run.back else "Zellen und Serie zählen extra." if run.stage == 1 else ""], "name": "Punkte",
+				"from": run.points - run.won, "to": run.points, "plus": "+" + number(run.won), "lives": run.lives, "back": run.back, "cols": _bill(run.parts, run.cells, run.won, times(run.next)), "split": [0, 0.37, 0.67, 1]})
 		"hold":
 			return _panel({"main": "resume", "head": ["Pause", ""], "name": "Etappe", "big": str(run.stage), "lives": run.lives, "fresh": true, "mid": _middle() if tilt else {}})
 		"over":
-			return _panel({"main": "anew", "head": ["Runde zu Ende", "Das ist dein neuer Bestwert." if run.record else ""], "name": "Punkte", "from": 0, "to": run.points, "lives": 0, "lamp": run.record,
-				"cols": [[str(run.done), "Abschnitte"], [str(run.cells), "Zellen"], [number(run.best), "Bestwert|kurz"]]})
+			return _panel({"main": "anew", "head": ["Runde zu Ende", "Das ist dein neuer Bestwert." if run.record else Words.t("Dein Bestwert: %s", [number(run.best)])], "name": "Punkte", "from": 0, "to": run.points, "lives": 0, "lamp": run.record,
+				"cols": _bill(run.done, run.cells, run.points, ""), "split": [0, 0.37, 0.67, 1]})
 	var far := [Words.t("%s Abschnitt" if round.far == 1 else "%s Abschnitte", [round.far]), "Weiteste Runde"] if round.far else ["–", "Noch keine Runde gespielt"]
 	var open: Dictionary = round.open
 	if open:
 		return _panel({"main": "goon", "head": ["Idle Loop", Words.t("Deine Runde wartet vor Etappe %s.", [open.stage])], "name": "Punkte", "from": open.points, "to": open.points, "lives": open.lives, "fresh": true,
 			"cols": [[number(round.best), "Bestwert|kurz"], far] if round.best else []})
-	return _panel({"main": "begin", "head": ["Idle Loop", "Drei Scheiben je Runde. Etappe ohne Verlust: Eine kommt zurück."], "name": "Bestwert", "from": round.best, "to": round.best, "lives": 3, "cols": [far]})
+	return _panel({"main": "begin", "head": ["Idle Loop", "Drei Scheiben je Runde. Etappe ohne Verlust: Eine kommt zurück."], "name": "Bestwert", "from": round.best, "to": round.best, "lives": 3, "cols": [["+" + str(int(Endless.book().rules.base)), "Abschnitt"], ["+" + str(int(Endless.book().rules.cell)), "Zelle"], [Words.t("bis %s", [times(Endless.book().rules.most)]), "Ohne Verlust|Serie"]], "split": [0, 0.3, 0.54, 1]})
+
+
+## Rechnung unter dem Zählwerk: Die drei Teile ergeben zusammen die Punkte
+func _bill(parts: int, cells: int, all: int, next: String) -> Array:
+	var r: Dictionary = Endless.book().rules
+	var a := int(r.base) * parts
+	var b := int(r.cell) * cells
+	return [[number(a), Words.t("%s Abschnitt" if parts == 1 else "%s Abschnitte", [parts])], ["+" + number(b), Words.t("%s Zelle" if cells == 1 else "%s Zellen", [cells])], ["+" + number(all - a - b), Words.t("Serie") + (" " + next if next else "")]]
 
 
 ## Tafel, um die die Hauptleitung als geschlossene Schleife zum Lüfter zurückläuft.
@@ -964,6 +972,8 @@ func _panel(q: Dictionary) -> Dictionary:
 			if q.get("lamp"):
 				k.put("zelle", ix + 7, ko - 1, 0.4)
 			k.row(Words.t(q.name), ix + (21 if q.get("lamp") else 0), ko - 10, 17.5, 13, 400, Kit.MATT)
+			if q.has("plus"):
+				k.row(q.plus, ix + k.wide(Words.t(q.name), 13, 400) + 9, ko - 10, 17.5, 14, 700, Kit.CELL)
 			if big:
 				k.row(big, ix - 3, wy + 4, wh * 0.8, wh, 700, Kit.PRINT, 0, -0.06)
 			for i in cols.size():

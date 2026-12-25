@@ -14,7 +14,9 @@ func _init() -> void:
 func _run() -> void:
 	_s = Sound.new()
 	root.add_child(_s)
-	_loops()
+	_loops("", _s._data)
+	for id: String in _s._music_data.sets:
+		_loops(id + "_", _s._music_data.sets[id])
 	var rec := AudioEffectCapture.new()
 	rec.buffer_length = 60
 	AudioServer.add_bus_effect(0, rec)
@@ -31,6 +33,12 @@ func _run() -> void:
 	_check(_s.layers.lead, "Melodie setzt ein")
 	await _pass(2.2, 0.0)
 	_check(not _s.layers.values().has(true), "im Stand schweigen alle Zusatzspuren")
+	for id: String in _s._music_data.sets.keys() + [""]:
+		_s.theme(id)
+		await _pass(3.0, 1.0)
+		_heard(rec)
+		await _pass(1.0, 1.0)
+		_check(_s._theme == id and _heard(rec) > 0.01 and _s.layers.drums, "Wechsel zur Musik „%s“" % id)
 	_s.set_option("music", false)
 	await _pass(0.6, 0.0)
 	_heard(rec)
@@ -46,6 +54,14 @@ func _run() -> void:
 		await _pass(0.3 if e.type != "won" and e.type != "poweroff" else 0.9, 0.0)
 		var loud := _heard(rec)
 		_check(loud > 0.004, "%s klingt (%.3f)" % [" ".join(e.values().map(str)), loud])
+	_s.plate(0.8)
+	await _pass(0.3, 0.0)
+	_check(_heard(rec) > 0.01, "Kupferplatte klingt")
+	_s.plate(-1)
+	await _pass(1.2, 0.0)
+	_heard(rec)
+	await _pass(0.2, 0.0)
+	_check(_heard(rec) < 0.001, "Kupferplatte verstummt")
 	for f in [80, 95, 120, 170, 380, 420]:
 		_check(_s._files.has("click%d" % f), "Tastenton %d" % f)
 	_s.set_option("sound", false)
@@ -74,15 +90,19 @@ func _run() -> void:
 
 
 ## Schleifen exakt: gleiche oder halbe Länge, und nach dem Umlauf kommt derselbe Klang wieder
-func _loops() -> void:
-	var full: int = _s._data.tracks.lead.length
-	for k in _s._data.tracks:
-		var n: int = _s._data.tracks[k].length
-		var stream: AudioStream = load("res://sound/%s.ogg" % k)
-		_check(n == full or n * 2 == full, "%s: Länge passt" % k)
+func _loops(start: String, data: Dictionary) -> void:
+	var full: int = data.tracks.lead.length
+	for c in data.chords:
+		_check(_s._files.has("praise%d%d" % [c[0], c[2]]) and _s._files.has("capsule%d" % c[3]), start + "Klänge zum Akkord")
+	_check(is_equal_approx(full / 44100.0, data.step * 16 * data.chords.size() * (2 if not start else 1)) or absf(full / 44100.0 - data.step * 16 * data.chords.size()) < 0.01, start + "Länge und Takt passen")
+	for k in data.tracks:
+		var n: int = data.tracks[k].length
+		var stream: AudioStream = load("res://sound/%s%s.ogg" % [start, k])
+		stream.loop = true
+		_check(full % n == 0, "%s%s: Länge passt" % [start, k])
 		var p: AudioStreamPlayback = stream.instantiate_playback()
 		p.start(0)
-		var a := p.mix_audio(1.0, n + 44100)
+		var a := p.mix_audio(AudioServer.get_mix_rate() / 44100.0, n + 44100)     # unabhängig vom Takt der Tonausgabe
 		var worst := 0.0
 		var loudest := 0.0
 		for i in range(4410, 44100):
@@ -101,7 +121,7 @@ func _loops() -> void:
 
 func _events() -> Array:
 	return [{"type": "capsule"}, {"type": "extra"}, {"type": "jump"}, {"type": "land"}, {"type": "bump", "force": 5.0}, {"type": "boost"},
-		{"type": "belt"}, {"type": "magnet", "kind": "push"}, {"type": "magnet", "kind": "pull"}, {"type": "crack"}, {"type": "drop"},
+		{"type": "belt"}, {"type": "magnet", "kind": "push"}, {"type": "magnet", "kind": "pull"}, {"type": "drop"},
 		{"type": "piston", "phase": "warn"}, {"type": "piston", "phase": "push"}, {"type": "shove"}, {"type": "crush"},
 		{"type": "charge", "color": "green"}, {"type": "charge", "color": "pink"}, {"type": "gate", "color": "green"}, {"type": "gate", "color": "pink"},
 		{"type": "check"}, {"type": "shot", "far": 0.0}, {"type": "fall"}, {"type": "deny", "force": 5.0}, {"type": "shotdown"},

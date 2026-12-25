@@ -44,7 +44,12 @@ var _feel := Feel.new()
 var motor := false             ## das Gerät kann vibrieren; test/menu.gd gibt es hier vor
 var _hold := 0.0               ## s, bis es nach der Pause weitergeht
 var _far := false              ## mindestens ein Kontrollpunkt ist erreicht
+var _theme := ""
 var _haptics: Object           ## Vibrationsmotor des iPhones; iPads haben keinen
+
+
+## Musik je Level: Kartenrand, Signalwege, schnelle Strecke, Speicher, Kühlung und Strom, Kern
+const THEMES := ["", "", "", "signalwege", "signalwege", "signalwege", "schnell", "speicher", "speicher", "kuehlung", "kuehlung", "kuehlung", "kuehlung", "schnell", "kern", "kern"]
 
 
 func _ready() -> void:
@@ -243,7 +248,7 @@ func _count(e: Dictionary) -> void:
 				progress.set_round(run.state())
 		"won":
 			var s := run.finish(g.got)
-			_sum = {"stage": run.stage + 1, "won": s.points, "points": run.points, "cells": s.cells, "lives": run.lives, "back": s.back, "next": Endless.factor(run.streak)}
+			_sum = {"stage": run.stage + 1, "won": s.points, "parts": s.parts, "points": run.points, "cells": s.cells, "lives": run.lives, "back": s.back, "next": Endless.factor(run.streak)}
 			run.next()
 			_stage = Stage.new(run)
 			progress.set_round(run.state())
@@ -254,12 +259,13 @@ func _tale_due() -> bool:
 	return level == 0 and not bot.is_valid() and not progress.get_option("story") and not progress.stars(_levels[0].id)[0]
 
 
-## Oben die echten Zielreihen des letzten Levels, darunter die echten Startreihen des ersten
+## Ein Signal läuft vom Ziel des letzten Levels durch Stellen anderer Level bis zum Start des ersten
 func _open_tale() -> void:
-	g = Rules.new(_levels[-1].rows.slice(0, 27) + _levels[0].rows.slice(-28))
+	var way := Stage.tale(_levels, tilt_on)
+	g = Rules.new(way.rows)
 	view = LevelView.new()
 	add_child(view)
-	view.setup(g, LevelView.TALE, true, slabs)
+	view.setup(g, LevelView.TALE, true, slabs, way)
 	_owed = 0.0
 	flow = 0.0
 	tale = true
@@ -331,12 +337,23 @@ func _score() -> Dictionary:
 	return {"won": g.state == "won", "cells": g.got, "lost": lost, "now": progress.record(_levels[level].id, g.state == "won", g.got, l.cells, lost)}
 
 
+## Musik des Bereichs. In der Pause, auf ihren Seiten und auf der Tafel danach läuft sie weiter, im Menü die vom Kartenrand
+func _music() -> String:
+	if playing and not tale:
+		_theme = "idle" if run else THEMES[mini(level, THEMES.size() - 1)]
+	elif tale or (menu and menu.mode in ["start", "levels", "round"]):
+		_theme = ""
+	return _theme
+
+
 func _process(delta: float) -> void:
 	if view:
 		view.visible = playing or not menu or not menu.covers()
 	var dt := minf(0.05, delta)
 	var want := minf(Sound.TOP, Vector2(g.vx, g.vy).length() / 7) if playing and g.state == "play" and _hold <= 0 else 0.0
 	flow += (want - flow) * (1 - exp(-dt * (3.2 if want > flow else 1.5)))
+	sound.theme(_music())
+	sound.plate(g.plate_age() if playing and not tale and _hold <= 0 else -1.0)
 	sound.update(delta, flow, playing)
 	if not playing:
 		_read_calm()             # im Lauf bleibt es, wie es war: Wer die Einstellung ändert, kommt aus der Pause zurück
@@ -364,6 +381,8 @@ func _process(delta: float) -> void:
 			_count(e)
 		_far = _far or e.type == "check"
 		view.event(e)
+		if e.type == "drop":
+			e.near = Vector2(e.x - g.x, e.y - g.y).length() < 0.8
 		var off: bool = e.type == "won" and view.last
 		sound.play({"type": "poweroff"} if off else {"type": "heiss"} if e.type == "charge" and e.color == "hot" else e)
 		_feel.event(e)
@@ -377,6 +396,7 @@ func _process(delta: float) -> void:
 		_feel.event(e)
 	view.cues.clear()
 	hud.cells(g.got, g.capsules.size())
+	hud.rate(Endless.factor(run.streak) if run else 0.0)
 	hud.lives(g.lives)
 	if g.state == "won" or g.state == "over":
 		var before := _ended
@@ -398,8 +418,9 @@ func _load_ahead() -> void:
 			for i in Slabs.span(rows.size() - 24, rows.size(), rows.size()):
 				paths.append(Slabs.path(nr, i, tilt_on))
 			if nr == 0 and not progress.get_option("story"):
-				for i in 4:
-					paths.append(Slabs.path(LevelView.TALE, i, tilt_on))
+				for p in Stage.tale(_levels, tilt_on).pieces:
+					if p.cut.position.y < 24:
+						paths.append(p.path)
 	if run and menu and menu.mode == "clear":
 		for p in _stage.pieces:
 			if p.cut.end.y > run.rows.size() - 24:

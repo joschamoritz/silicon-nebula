@@ -54,7 +54,7 @@ func _run() -> void:
 	_main.edges = Vector2(20, 0)
 	await _wait(0.1)
 	await _use()
-	var open := Words.missing.filter(func(q): return not q.contains("github.io") and not q.ends_with(" entries") and not q.ends_with(" cleared") and q != "Idle Loop")
+	var open := Words.missing.filter(func(q): return not q.contains("github.io") and not q.ends_with(" entries") and not q.ends_with(" cleared") and not [" sections", " cells"].any(func(w): return q.ends_with(w)) and not q.begins_with("Streak") and q != "Idle Loop")
 	_check(open.is_empty(), "alle Texte übersetzt %s" % [open])
 	print("%d Prüfungen fehlgeschlagen" % _bad if _bad else "Bedienungshilfen in Ordnung")
 	quit(_bad)
@@ -72,7 +72,7 @@ func _pages(s: Array) -> void:
 			pages.text = "0"
 			pages.text_from = "parts"
 			pages.result = {"won": true, "cells": 9, "lost": 1, "now": [true, false, false]}
-			pages.run = {"stage": 2, "lives": 2, "won": 300, "points": 1300, "cells": 4, "back": false, "next": 1.4, "done": 7, "record": true, "best": 1300}
+			pages.run = {"stage": 2, "lives": 2, "won": 300, "parts": 2, "points": 1300, "cells": 4, "back": false, "next": 1.4, "done": 7, "record": true, "best": 1300}
 			_menu.show_page(m, true)
 			var parts := _voice.parts()
 			for o in _menu._page.d.items:

@@ -16,6 +16,10 @@ var _bar: Node2D
 var _tray: Node2D
 var _key: Node2D
 var _text := ""
+var _rate := 0.0               ## Serie der Endlosrunde: so viel zählt der laufende Abschnitt. 0 = keine Anzeige
+var _was := 0.0
+var _roll := 1.0               ## Fortschritt des Zählrads
+var _dial: Node2D
 var _lives := 0
 var _slots := 0
 var _up := true
@@ -33,6 +37,7 @@ func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_bar = _paint(_draw_bar)
+	_dial = _paint(_draw_dial)
 	_tray = _paint(_draw_tray)
 	_key = _paint(_draw_key)
 	resized.connect(fit)
@@ -50,7 +55,7 @@ func _paint(what: Callable) -> Node2D:
 
 func fit() -> void:
 	_k = Kit.new(maxf(1.0, get_window().content_scale_factor))
-	for n in [_bar, _tray, _key]:
+	for n in [_bar, _dial, _tray, _key]:
 		n.scale = Vector2.ONE / _k.s
 		n.queue_redraw()
 
@@ -60,6 +65,36 @@ func cells(got: int, all: int) -> void:
 	if t != _text:
 		_text = t
 		_bar.queue_redraw()
+
+
+## Das Zählrad rückt am Kontrollpunkt eine Stufe weiter und fällt bei einem Verlust auf ×1 zurück
+func rate(f: float, still := false) -> void:
+	if f == _rate:
+		return
+	_was = _rate
+	_rate = f
+	_roll = 1.0 if still or _was == 0.0 else 0.0
+	_dial.queue_redraw()
+
+
+func _draw_dial() -> void:
+	if _rate == 0.0:
+		return
+	_k.at = Vector2(18, top + 37)
+	const W := 50.0
+	const T := 25.0
+	_k.area(Kit.cham(0, 0, W, T, 5), Color("050607"))
+	_k.fade(Kit.cham(0.8, 0.8, W - 1.6, T - 1.6, 4.5), RIM)
+	_k.area(Kit.cham(2.6, 2.6, W - 5.2, T - 5.2, 3.2), Color("050607"))
+	_k.fade(Kit.cham(3.2, 3.2, W - 6.4, T - 6.4, 3), ["060708", "24282a", "060708"])
+	var e := 1.0 if Kit.calm else 1 - pow(1 - _roll, 3)
+	var up := 1.0 if _rate > _was else -1.0
+	for l in [[_was, 1 - e, -e * up], [_rate, e, (1 - e) * up]]:
+		if l[1] > 0.02 and l[0] > 0:
+			var tone := Kit.PRINT.lerp(Kit.CELL, 0.0 if l[0] <= 1.0 else 1.0)
+			_k.ink(Pages.times(l[0]), W / 2, T / 2 + 14.5 * 0.35 + l[2] * 11, 14.5, 700, Color(tone, l[1] * l[1]), 0.5)
+	if _roll < 1 and up > 0:
+		_k.glow(_spark, Vector2(W / 2, T / 2), 24, Color(1, 1, 1, 0.22 * (1 - _roll)))
 
 
 func lives(n: int, still := false) -> void:
@@ -73,7 +108,7 @@ func lives(n: int, still := false) -> void:
 
 
 func _draw_bar() -> void:
-	var low := top + 58
+	var low := top + (78 if _rate > 0 else 58)
 	var a := Color("0b0c0ee6")
 	var b := Color("0b0c0e00")
 	_bar.draw_polygon(_k.pxs([Vector2.ZERO, Vector2(size.x, 0), Vector2(size.x, low), Vector2(0, low)]), [a, a, b, b])
@@ -146,6 +181,9 @@ func _process(delta: float) -> void:
 	if _t < 1:
 		_t = minf(1, _t + delta / (0.9 if _up else 0.45))
 		_tray.queue_redraw()
+	if _roll < 1:
+		_roll = minf(1, _roll + delta / 0.45)
+		_dial.queue_redraw()
 	var want := 1.0 if _on else 0.0
 	if _press != want:
 		_press = move_toward(_press, want, delta / (0.04 if _on else 0.12))

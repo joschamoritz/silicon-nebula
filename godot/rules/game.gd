@@ -50,7 +50,7 @@ const M_AIR := 0.7
 
 ## Platte: Sekunden von der ersten Berührung bis zum Wegbrechen, danach bis zur Rückkehr
 const PLATE_HOLD := 0.85
-const PLATE_GONE := 4.5
+const PLATE_GONE := 3.5
 
 ## Schiebeteil: Schiebetempo, Auslauf je Sekunde, ab welchem Winkel (Kosinus) die Scheibe es neu und schon geführt mitnimmt,
 ## Zug der Scheibe dahinter, wievielmal kürzer sie beim Schieben gleitet, Fang und Zug des Sockels
@@ -101,6 +101,11 @@ const H_PAUSE := 0.1
 const H_HOLD := 0.1
 const H_TIP := 0.05
 const H_BACK := 2
+
+## Freistehende Wände: ab Höhe WALL_OVER fliegt man darüber, wer darauf landet, rutscht mit Tempo WALL_SLIP herunter
+const WALL_OVER := 0.9
+const WALL_SLIP := 5.0
+const WAYS := [[0, -1], [1, 0], [0, 1], [-1, 0]]
 
 const SOLID := "#Tt][}{MWDFfXRQUVL137982"
 ## Schräge Geschütze wie auf dem Ziffernblock. Drehende: 8 beginnt oben und dreht rechtsherum, 2 beginnt unten und dreht linksherum
@@ -187,18 +192,20 @@ var _zap := false
 var _grid: Array[String] = []   # Zeichen je Feld im jetzigen Zustand: offene Riegel sind Boden, weggebrochene Platten Abgrund
 var _plate_at := {}          # Feldnummer → Platte
 var _solder_at := {}
+var _low := PackedByteArray()   # 1 = Feld einer freistehenden Wand
+var _perched := false
 var _boosting := false
 var _belt := ""
 var _near := -1
 var _last_gate := -1
 
 
-## level_help: Hilfestufe zu Beginn. level_praise: gelobte Stellen als [Reihe, Wort]
+## level_help: Hilfestufe zu Beginn. level_praise: gelobte Stellen als [Reihe, Wort, Spalte der Hauptleitung]
 func _init(level_rows: Array, level_help := 0, level_praise := []) -> void:
 	rows = level_rows
 	help = level_help
 	for p in level_praise:
-		praise.append({"y": float(p[0]), "word": p[1], "done": false})
+		praise.append({"y": float(p[0]), "x": float(p[2]), "word": p[1], "done": false})
 	for r in rows.size():
 		var row: String = rows[r]
 		for c in row.length():
@@ -249,6 +256,7 @@ func _init(level_rows: Array, level_help := 0, level_praise := []) -> void:
 				_add_turret(px, py, 0.0, 0.0, TURN_EVERY, TURN_EVERY)
 				turrets[-1].first = TURN[ch][0]
 				turrets[-1].spin = TURN[ch][1]
+	_find_low()
 	_place()
 
 
@@ -338,8 +346,20 @@ func step(dt: float, tilt_x: float, tilt_y: float) -> void:
 		return
 
 	if air or vh > 0.0:
+		var high := h >= WALL_OVER
 		vh -= GRAVITY * dt
 		h += vh * dt
+		var off: Variant = _perch() if high and h < WALL_OVER else null
+		if off:                      # auf der Wand gelandet: oben bleiben und herunterrutschen
+			h = WALL_OVER
+			vh = 0.0
+			_sx = off[0] * WALL_SLIP
+			_sy = off[1] * WALL_SLIP
+			wx = 0.0
+			wy = 0.0
+			if not _perched:
+				_emit("bump", {"force": 4.0})
+		_perched = off != null
 		if h <= 0.0:
 			h = 0.0
 			vh = 0.0
@@ -354,7 +374,7 @@ func step(dt: float, tilt_x: float, tilt_y: float) -> void:
 			_die("fall")
 			return
 		for p in praise:         # nur ohne Verlust seit dem letzten Kontrollpunkt, jede Stelle einmal
-			if not p.done and y < p.y and y > p.y - 3.0:
+			if not p.done and y < p.y and y > p.y - 3.0 and absf(x - p.x) < 2.0 and _passed(p.y):
 				p.done = true
 				if _clean:
 					_emit("praise", {"y": p.y, "word": p.word})
@@ -820,6 +840,14 @@ func _seat(p: Dictionary, socket: Dictionary) -> void:
 	_emit("unlock", {"y": latches[i].y})
 
 
+## Lob in einem Raum mit Riegel gibt es erst, wenn er sich öffnet
+func _passed(row: float) -> bool:
+	var i := _latch_of(row)
+	if i < 0 or latches[i].open or latches[i].left > 0.0:
+		return true
+	return range(int(latches[i].y) + 1, int(row)).any(func(r): return rows[r].contains("K"))
+
+
 ## Rückholfeld: alle losen Bauteile des Abschnitts verschwinden und kehren an ihren Start zurück
 func _recall() -> void:
 	var l := _latch_of(_round(y))
@@ -862,6 +890,14 @@ func _plate_under() -> Dictionary:
 			near = d
 			best = p
 	return best
+
+
+## Für den Ton: wie weit die Platte unter der Scheibe schon ist, 0 (berührt) bis 1 (bricht), -1 = keine
+func plate_age() -> float:
+	if not plates or state != "play" or h > 0.0:
+		return -1.0
+	var here := _plate_under()
+	return here.t / hold if here and here.state == "loose" else -1.0
 
 
 ## firm → loose (berührt, zittert) → gone → firm. t = Zeit im jetzigen Zustand
@@ -1109,6 +1145,98 @@ func _crushed() -> bool:
 
 
 ## Erst Flächen, dann Ecken: Sonst bliebe die Scheibe beim Entlanggleiten an den Fugen zwischen Wandfeldern hängen.
+## Freistehende Wände: Wandstücke, die weder mit dem Rand noch mit einem Riegel, einem Lötpunkt oder einer Schranke zusammenhängen.
+## Nur diese kann man überspringen. Geräte daran (Geschütz, Kolben, Spule) halten weiter auf.
+func _find_low() -> void:
+	var n := rows.size() * 11
+	var seen := PackedByteArray()
+	seen.resize(n)
+	_low.resize(n)
+	for i in n:
+		if seen[i] or _grid[i] != "#":
+			continue
+		var list := [i]
+		var free := true
+		seen[i] = 1
+		var k := 0
+		while k < list.size():
+			var c: int = list[k] % 11
+			var r: int = list[k] / 11
+			var edge := c == 0 or r == 0 or c == 10 or r == rows.size() - 1
+			if edge or "DLGP".contains(_grid[list[k]]):
+				free = false
+			k += 1
+			if edge:
+				continue
+			for ny in range(r - 1, r + 2):
+				for nx in range(c - 1, c + 2):
+					var at := ny * 11 + nx
+					if not seen[at] and (SOLID.contains(_grid[at]) or GATE.has(_grid[at])):
+						seen[at] = 1
+						list.append(at)
+		if free:
+			for at: int in list:
+				if _grid[at] == "#":
+					_low[at] = 1
+
+
+func _is_low(cx: int, cy: int) -> bool:
+	return cx >= -5 and cx <= 5 and cy >= 0 and cy < rows.size() and _low[cy * 11 + cx + 5] == 1
+
+
+## Liegt die Scheibe auf einer freistehenden Wand auf? Dann die Richtung, in die sie herunterrutscht, sonst null.
+func _perch() -> Variant:
+	var cx := int(_round(x))
+	var cy := int(_round(y))
+	if not _is_low(cx, cy):      # Mitte schon frei: weg von allen Wandfeldern, die noch darunter liegen
+		var ax := 0.0
+		var ay := 0.0
+		for j in range(cy - 1, cy + 2):
+			for i in range(cx - 1, cx + 2):
+				if not _is_low(i, j):
+					continue
+				var dx := x - maxf(i - 0.5, minf(x, i + 0.5))
+				var dy := y - maxf(j - 0.5, minf(y, j + 0.5))
+				var d := _dist(dx, dy)
+				if d < RADIUS and d > 0.0:
+					ax += dx / d
+					ay += dy / d
+		var l := _dist(ax, ay)
+		return [ax / l, ay / l] if l > 1e-6 else null
+	# Weg zum nächsten freien Feld, bei gleicher Länge in Flugrichtung. Boden geht bis drei Felder Entfernung vor Abgrund
+	var ways := []
+	for i in 4:
+		ways.append([WAYS[i][0], WAYS[i][1], i, WAYS[i][0] * vx + WAYS[i][1] * vy])
+	ways.sort_custom(func(p, q): return p[3] > q[3] or (p[3] == q[3] and p[2] < q[2]))
+	var seen := {Vector2i(cx, cy): true}
+	var list := [[cx, cy, 0, null]]
+	var pit: Variant = null
+	var k := 0
+	while k < list.size():
+		var s: Array = list[k]
+		k += 1
+		if pit and s[2] >= 3:
+			break
+		for w: Array in ways:
+			var nx: int = s[0] + w[0]
+			var ny: int = s[1] + w[1]
+			var go: Array = s[3] if s[3] else w
+			if seen.has(Vector2i(nx, ny)):
+				continue
+			seen[Vector2i(nx, ny)] = true
+			if _is_low(nx, ny):
+				list.append([nx, ny, s[2] + 1, go])
+				continue
+			var ch := cell(nx, ny)
+			if SOLID.contains(ch):
+				continue
+			if ch != " ":
+				return [float(go[0]), float(go[1])]
+			if not pit:
+				pit = go
+	return [float(pit[0]), float(pit[1])] if pit else null
+
+
 func _collide() -> void:
 	_touch(false)
 	_touch(true)
@@ -1129,6 +1257,8 @@ func _collide_cell(cx: int, cy: int, corners: bool) -> void:
 	var ch := cell(cx, cy)
 	var shut: bool = GATE.has(ch) and GATE[ch] != charge     # falsche Ladung: Der Strahl hält wie eine Wand
 	if not shut and not SOLID.contains(ch):
+		return
+	if h >= WALL_OVER and _is_low(cx, cy):
 		return
 	var half := BEAM if shut else 0.5
 	var nx := maxf(cx - 0.5, minf(x, cx + 0.5))

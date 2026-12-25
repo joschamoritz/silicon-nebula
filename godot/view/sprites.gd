@@ -3,6 +3,7 @@ extends Node2D
 ## Eine Schicht gleicher Bilder in Spielfeldern (1 = ein Feld, y nach unten). Je Bild neu füllen: clear(), put(), fertig.
 
 var map: Texture2D
+var lean := Transform2D.IDENTITY   ## kippt das Bild im Raum, gilt für alles, was danach kommt
 var _items: Array[Array] = []
 
 
@@ -31,11 +32,11 @@ func put(x: float, y: float, w: float, h: float, turn := 0.0, color := Color.WHI
 		return
 	if not _items:
 		queue_redraw()
-	_items.append([Vector2(x, y), Vector2(absf(w), h), -turn, Color(color.r * power, color.g * power, color.b * power, color.a), Vector2(signf(w), 1.0), part])
+	_items.append([Vector2(x, y), Vector2(absf(w), h), -turn, Color(color.r * power, color.g * power, color.b * power, color.a), Vector2(signf(w), 1.0), part, lean])
 
 
 func _draw() -> void:
 	var size := map.get_size()
 	for i in _items:
-		draw_set_transform(i[0], i[2], i[4])
+		draw_set_transform_matrix(Transform2D(0.0, i[0]) * i[6] * Transform2D(i[2], i[4], 0.0, Vector2.ZERO))
 		draw_texture_rect_region(map, Rect2(-i[1] * 0.5, i[1]), Rect2(size.x * (1.0 - i[5]), 0, size.x * i[5], size.y), i[3])

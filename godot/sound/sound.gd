@@ -1,6 +1,7 @@
 class_name Sound
 extends Node
 ## Musik und Klänge.
+## Jeder Bereich hat eigene Musik (theme), alle Fassungen haben dieselben sieben Spuren.
 ## Alle Musikspuren laufen ständig gemeinsam; mit dem Tempo der Scheibe werden sie auf dem Raster auf- und zugeblendet.
 
 const LANES := 6               ## so viele Effekte gleichzeitig
@@ -8,7 +9,7 @@ const EARLY := 0.03            ## s: Spuren so weit vor dem Raster öffnen, dami
 ## Rang (Wichtiges verdrängt Unwichtiges) und Mindestabstand gleicher Klänge in s
 const FX := {
 	"capsule": [1, 0.04], "extra": [3, 0.2], "jump": [2, 0.1], "land": [2, 0.08], "bump": [0, 0.07], "boost": [2, 0.15],
-	"belt": [0, 0.4], "magnet": [0, 0.35], "crack": [0, 0.05], "drop": [0, 0.05], "piston": [1, 0.08], "shove": [2, 0.2],
+	"belt": [0, 0.4], "magnet": [0, 0.35], "drop": [1, 0.3], "piston": [1, 0.08], "shove": [2, 0.2],
 	"crush": [5, 0.3], "charge": [3, 0.2], "gate": [2, 0.12], "check": [3, 0.3], "shot": [2, 0.12], "fall": [5, 0.3],
 	"deny": [1, 0.2], "shotdown": [5, 0.3], "won": [6, 1.0], "poweroff": [6, 1.0], "over": [6, 1.0],
 	"cling": [1, 0.15], "strain": [0, 0.3], "tear": [1, 0.15], "praise": [2, 1.0], "ruf": [5, 1.0], "antwort": [5, 1.0],
@@ -35,6 +36,15 @@ const DIP := {
 var on := {"sound": true, "music": true}
 var layers := {}               ## Spur -> spielt gerade
 var _data: Dictionary
+var _music_data: Dictionary    ## Fassungen der Bereiche und Klang der Kupferplatten
+var _theme := ""               ## Fassung, die gerade läuft, leer = Kartenrand und Menü
+var _wanted := ""
+var _swap := 1.0               ## Blende beim Wechsel der Fassung
+var _now: Dictionary           ## step, tracks und chords der laufenden Fassung
+var _plate := -1.0             ## Zeit auf der Kupferplatte, 0 bis 1 = bricht, -1 = keine
+var _slide := {}               ## Schleifen dafür: Name -> AudioStreamPlayer
+var _slide_loud := 0.0
+var _slide_warn := 0.0
 var _tracks := {}              ## Spur -> AudioStreamPlayer
 var _level := {}               ## Spur -> Lautstärke 0 bis 1
 var _lanes: Array[Dictionary] = []
@@ -63,6 +73,8 @@ func _ready() -> void:
 	_mild.cutoff_hz = CLEAR
 	AudioServer.add_bus_effect(_bus, _mild)
 	_data = JSON.parse_string(FileAccess.get_file_as_string("res://data/sound.json"))
+	_music_data = JSON.parse_string(FileAccess.get_file_as_string("res://data/music.json"))
+	_now = _data
 	for k in _data.tracks:
 		var p := AudioStreamPlayer.new()
 		p.stream = load("res://sound/%s.ogg" % k)
@@ -76,6 +88,14 @@ func _ready() -> void:
 		layers[k] = false
 	for k in _data.fx:
 		_files[k] = load("res://sound/%s.ogg" % k)
+	_files.drop = load("res://sound/drop.ogg")
+	_data.fx.drop = _music_data.plates.drop
+	for k in ["plateslide", "platewarn"]:
+		var p := AudioStreamPlayer.new()
+		p.stream = load("res://sound/%s.ogg" % k)
+		p.stream.loop = true
+		add_child(p)
+		_slide[k] = p
 	for i in LANES:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
@@ -103,10 +123,69 @@ func start() -> void:
 	if _tracks.calm.playing:
 		return
 	_music = 1.0 if on.music else 0.0
+	_play_all()
+
+
+func _play_all() -> void:
 	AudioServer.lock()         # Alle Spuren müssen im selben Augenblick beginnen
 	for k in _tracks:
 		_tracks[k].play()
 	AudioServer.unlock()
+
+
+## Musik eines Bereichs, "" = Kartenrand und Menü. Der Wechsel blendet kurz aus und beginnt neu; darf in jedem Bild gerufen werden
+func theme(id: String) -> void:
+	if id == _wanted:
+		return
+	_wanted = id
+	for file in _theme_files(id):
+		ResourceLoader.load_threaded_request(file)
+
+
+func _theme_files(id: String) -> Array:
+	return _data.tracks.keys().map(func(k): return "res://sound/%s%s.ogg" % [id + "_" if id else "", k])
+
+
+func _change_theme() -> void:
+	var was: bool = _tracks.calm.playing
+	var files := _theme_files(_wanted)
+	var i := 0
+	for k in _tracks:
+		_tracks[k].stop()
+		_tracks[k].volume_linear = 0
+		_tracks[k].stream = ResourceLoader.load_threaded_get(files[i])
+		_tracks[k].stream.loop = true
+		_level[k] = 0.0
+		i += 1
+	for k in layers:
+		layers[k] = false
+	_theme = _wanted
+	_now = _music_data.sets[_theme] if _theme else _data
+	_grid = -1
+	if was:
+		_play_all()
+
+
+## Kupferplatte unter der Scheibe: 0 (gerade berührt) bis 1 (bricht), -1 = keine. Ein liegender Klang statt vieler Schläge
+func plate(age: float) -> void:
+	_plate = age
+
+
+func _update_plate(dt: float) -> void:
+	var there: bool = _plate >= 0 and on.sound
+	_slide_loud = _near(_slide_loud, 1.0 if there else 0.0, dt, 0.05 if there else 0.12)
+	_slide_warn = _near(_slide_warn, clampf((_plate - 0.3) / 0.7, 0, 1) if there else 0.0, dt, 0.05)
+	for k in _slide:
+		var p: AudioStreamPlayer = _slide[k]
+		var loud: float = _slide_loud * (1 - 0.3 * _slide_warn) if k == "plateslide" else _slide_warn
+		if loud < 0.002:
+			p.stop()
+			continue
+		p.volume_linear = loud * _music_data.plates[k]
+		if k == "platewarn":
+			p.pitch_scale = 1 + 0.5 * _slide_warn
+		if not p.playing:
+			p.play()
 
 
 func set_option(key: String, state: bool) -> void:
@@ -124,9 +203,14 @@ func position() -> float:
 ## tempo: 0 (steht) bis 1 (gleitet schnell) und TOP (Turbostück); in jedem Bild aufrufen. Ohne Lauf (Menü) klingt die Musik offen
 func update(dt: float, tempo: float, run := true) -> void:
 	_time += dt
+	_update_plate(dt)
+	var change := _wanted != _theme
+	_swap = _near(_swap, 0.0 if change else 1.0, dt, 0.12 if change else 0.3)
+	if change and (_swap < 0.02 or not _tracks.calm.playing) and _theme_files(_wanted).all(func(f): return ResourceLoader.load_threaded_get_status(f) == ResourceLoader.THREAD_LOAD_LOADED):
+		_change_theme()
 	if not _tracks.calm.playing:
 		return
-	var ahead := int((position() + EARLY) / _data.step / 8)
+	var ahead := int((position() + EARLY) / _now.step / 8)
 	if ahead != _grid:
 		_grid = ahead
 		_arrange(tempo, ahead)
@@ -148,7 +232,7 @@ func update(dt: float, tempo: float, run := true) -> void:
 			"pulse": goal = 0.5 if layers.drums else 1.0; tau = 0.1
 			_: goal = 1.0 if layers[k] else 0.0; tau = 0.008 if layers[k] else 0.22
 		_level[k] = _near(_level[k], goal, dt, tau)
-		var loud: float = _level[k] * _duck * _music * _data.tracks[k].gain
+		var loud: float = _level[k] * _duck * _music * _swap * _now.tracks[k].gain
 		_tracks[k].volume_linear = loud if loud > 0.0005 else 0.0
 
 
@@ -166,7 +250,7 @@ func play(e: Dictionary) -> void:
 	if not FX.has(e.type):
 		return
 	var rank: int = FX[e.type][0]
-	if _time - _last.get(e.type, -9.0) < FX[e.type][1]:
+	if _time - _last.get(e.type, -9.0) < FX[e.type][1] and not e.get("near", false):
 		return
 	var file: String = e.type
 	var loud := 1.0
@@ -192,6 +276,8 @@ func play(e: Dictionary) -> void:
 			file = "boost"
 			loud = 0.4
 			pitch = 0.8
+		"drop":                # Platten hinter der Scheibe leise, die unter ihr voll
+			loud = 1.0 if e.get("near", false) else 0.4
 		"magnet":
 			file += e.kind
 		"piston":
@@ -205,7 +291,7 @@ func play(e: Dictionary) -> void:
 
 
 func _chord() -> Array:
-	return _data.chords[int(position() / _data.step / 16) % _data.chords.size()]
+	return _now.chords[int(position() / _now.step / 16) % _now.chords.size()]
 
 
 ## Nach der Ruhe am Ziel kommt die Musik weich zurück

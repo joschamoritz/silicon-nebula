@@ -426,10 +426,12 @@ func _build_coils() -> void:
 		_links.append(f)
 
 
-## Über dem Abgrund halten Holme die Spule an den Nachbarn fest, nie von Spule zu Spule
+## Über dem Abgrund halten Holme die Spule an den Nachbarn fest, nie von Spule zu Spule. Liegt sie an der Wand, braucht sie keine
 func _add_struts(m: Dictionary) -> void:
 	var sides: Array[Array] = []
 	var across := false
+	if [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)].any(func(d): return _at(int(m.x) + 5 + d.x, int(m.y) + d.y) == "#"):
+		return
 	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 		var n := 1
 		while n < 5 and _at(int(m.x) + 5 + d.x * n, int(m.y) + d.y * n) == " ":

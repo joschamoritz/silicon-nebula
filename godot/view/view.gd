@@ -18,6 +18,10 @@ const GRIP := [0.26, 0.44]
 const PINS := [0.52, 0.62, 0.72]
 const LAMP := 1.45
 const LINK := Vector2(0.62, 0.05)  ## Bahn um die Scheibe vor dem Weiterspielen: Radius und Breite
+## Sprung: So weit kippt die Scheibe in Flugrichtung (Anteil, um den sie flacher wirkt), so dick ist ihr Rand
+const LEAN := 0.2
+const WALL := 0.2
+const DISC := ["disc", "blur", "rotor", "shine", "hub", "ring", "ring2", "ring3", "bloom"]
 const REV := 0.4                  ## s, so lange läuft der Lüfter nach einem Verlust wieder an
 ## Abschalten im letzten Level: Der Schalter dreht, dann geht den Teilen der Strom aus wie an den anderen Zielen, nur langsamer, zuletzt dem Kern
 const OFF_DOCK := 0.35
@@ -33,10 +37,11 @@ const REST_OFF := [0.45, 1.2]
 ## Anfang der Geschichte: Ein Signal läuft vom ausgeschalteten Kern hinab zur Scheibe, die Kamera fliegt mit
 const TALE_RING := 0.9
 const TALE_GO := 1.15
-const TALE_THERE := 5.7
-const TALE_END := 6.1
+const TALE_THERE := 12.6
+const TALE_END := 13.0
+const TALE_SOFT := [2.2, 2.6]  ## s, so lange fährt das Signal an und läuft aus, dazwischen läuft es gleichmäßig
 const TALE_CUT := 2.1          ## so früh geht es bei ruhiger Darstellung ins Level
-const TALE := -1               ## Levelnummer des Anfangs, seine Bilder liegen in art/level0
+const TALE := -1               ## Levelnummer des Anfangs, seine Bilder nennt Stage.tale
 
 var g: Rules
 var nr := 0
@@ -66,6 +71,13 @@ var _link := {}                 ## Bahnen vor dem Weiterspielen: t und Dauer all
 var _link_pen: Pen
 var _wake := 9.0               # Zeit seit dem Einsetzen einer neuen Scheibe
 var _kick := {}
+var done_t := 0.0              ## Zeit seit dem Ziel und Ort der Scheibe, für die Sicherung
+var disc_at := Vector2.ZERO
+var lean := Transform2D.IDENTITY   ## Kippen im Flug und Nachfedern, die Sicherung macht beides mit
+var sit := 0.0
+var _touch := 9.0              # Zeit seit dem Aufsetzen
+var _heading := Vector2.UP     # Flugrichtung
+var _tip := 0.0                # Kippen: 1 Nase oben, -1 Nase unten
 var _arrive := {}
 var _seat := {}
 var _eaten := {}
@@ -79,7 +91,7 @@ var _shown: Array[String] = []  ## je Bild der Pfad, der gerade zu sehen ist
 var _slabs: Slabs
 var _tilt := false
 var _rest: Fields
-var _way := 0.0                ## Weg der Kamera im Anfang, 0 bis 1
+var _way := 0.0                ## Weg des Signals im Anfang, 0 bis 1
 var _praise: Praise
 var _lamps := Vector2i(0, 1)   ## der wievielte Platz im Kapitel und wie viele es hat
 var _trays: Array[Array] = []
@@ -240,7 +252,9 @@ func event(e: Dictionary) -> void:
 		"land":
 			_shake = 0.1
 			flare(0.35, BONE)
+			_touch = 0.0
 		"jump":
+			_heading = Vector2(g.vx, g.vy).normalized() if Vector2(g.vx, g.vy).length() > 0.8 else Vector2.ZERO
 			flare(0.5, BONE)
 			_kick = {"x": g.x, "y": roundf(g.y), "t": 0.0}
 		"check":
@@ -328,6 +342,8 @@ func draw_frame(dt: float, own := -1.0) -> void:
 	t += 0.0 if Kit.calm else dt * (1.0 - slow)        # stehende Zeit hält alles an, was nur schmückt
 	if nr == TALE:
 		_tell(dt)
+	done_t = done
+	disc_at = pos
 	_move_camera(dt, pos, off)
 	_draw_disc(dt if own < 0.0 else own, pos, speed, off, slow)
 	if _link:
@@ -359,7 +375,7 @@ func draw_frame(dt: float, own := -1.0) -> void:
 func _tell(dt: float) -> void:
 	var before := tale_t
 	tale_t += dt
-	_way = 0.0 if Kit.calm else _ramp(TALE_GO, TALE_THERE, tale_t)
+	_way = 0.0 if Kit.calm else _travel(tale_t - TALE_GO, TALE_THERE - TALE_GO)
 	if before < TALE_RING - 0.2 and tale_t >= TALE_RING - 0.2:
 		cues.append({"type": "ruf"})
 	var there := TALE_CUT if Kit.calm else TALE_THERE
@@ -369,13 +385,45 @@ func _tell(dt: float) -> void:
 	var k := _ramp(TALE_GO - 0.25, TALE_GO, tale_t) * (1.0 - _ramp(TALE_THERE - 0.1, TALE_THERE + 0.15, tale_t))
 	if Kit.calm or k < 0.01:
 		return
-	var y := lerpf(g.exit_y, g.y, _way)
+	var at := _route_len * (1.0 - _way)
+	for i in 12:                         # Schweif: die Leitung glüht hinter dem Signal nach
+		var p := _on_route(at + i * 0.3)
+		layers.pulse.put(p.x, p.y, 0.5, 0.5, 0.0, Color("ffb02e"), k * 0.5 * pow(1.0 - i / 12.0, 1.5) * minf(1.0, _way * 30.0))
+	var p := _on_route(at)
+	layers.pulse.put(p.x, p.y, 1.15, 1.15, 0.0, Color("ffc860"), k)
+	layers.pulse.put(p.x, p.y, 0.42, 0.42, 0.0, Color.WHITE, k)
+
+
+## fährt weich an, läuft gleichmäßig, läuft weich aus. 0 bis 1
+static func _travel(at: float, all: float) -> float:
+	var a: float = TALE_SOFT[0]
+	var b: float = TALE_SOFT[1]
+	at = clampf(at, 0.0, all)
+	var top := 1.0 / (all - (a + b) / 2.0)
+	var way := func(u: float) -> float: return u * u * u - u * u * u * u / 2.0      # Fläche unter der weichen Kurve
+	if at < a:
+		return top * a * way.call(at / a)
+	if at > all - b:
+		return 1.0 - top * b * way.call((all - at) / b)
+	return top * (at - a / 2.0)
+
+
+## Stelle auf der Hauptleitung, gemessen vom Start aus
+func _on_route(at: float) -> Vector2:
+	at = clampf(at, 0.0, _route_len)
 	for s in _route:
-		if y <= s.a.y and y >= s.b.y and s.a.y != s.b.y:
-			var x := lerpf(s.a.x, s.b.x, (s.a.y - y) / (s.a.y - s.b.y))
-			layers.pulse.put(x, y, 1.15, 1.15, 0.0, Color("ffc860"), k)
-			layers.pulse.put(x, y, 0.42, 0.42, 0.0, Color.WHITE, k)
-			return
+		if at <= s.at + s.len and s.len > 0.0:
+			return s.a.lerp(s.b, (at - s.at) / s.len)
+	return _route[-1].b
+
+
+## Höhe der Kamera: Mittel über den Weg rund um das Signal, so bleibt sie auch in Querstücken ruhig
+func _tale_y() -> float:
+	var at := _route_len * (1.0 - _way)
+	var sum := 0.0
+	for i in range(-12, 13):
+		sum += _on_route(at + i * 0.4).y
+	return sum / 25.0
 
 
 ## Rechnet am fertigen Bild: Was keinen Strom mehr hat, bleibt grau und dunkel stehen
@@ -452,7 +500,10 @@ func _move_camera(dt: float, pos: Vector2, off: float) -> void:
 		_framed = true
 	cam = cam.lerp(aim, 1.0 - exp(-5.0 * dt))
 	if nr == TALE:
-		cam = Vector2(0, lerpf(g.exit_y + tall * 0.30, aim.y, _way))
+		var from := g.exit_y + tall * 0.30
+		cam = Vector2(0, clampf(lerpf(_tale_y() + tall * 0.1, _tale_y(), _way), from, aim.y))
+		cam.y = lerpf(from, cam.y, smoothstep(0.0, 0.12, _way))
+		cam.y = lerpf(cam.y, aim.y, smoothstep(0.86, 1.0, _way))
 	_shake = 0.0 if Kit.calm else maxf(0.0, _shake - dt * 0.8)
 	_eye = cam + Vector2(randf() - 0.5, randf() - 0.5) * _shake
 	var px := size.x / (2.0 * half)
@@ -493,12 +544,29 @@ func _draw_disc(dt: float, pos: Vector2, speed: float, off: float, slow: float) 
 	var seen := 1.0 if ok else _gone
 	if seen <= 0.02:
 		return
-	var size := (1.0 + high * 0.2) * maxf(0.05, 1.0 + fall * 0.09) * (1.0 if ok else 1.25 - 0.25 * _gone) * (1.0 - 0.03 * _ramp(0.0, OFF_DOCK, off))
+	# Flug: Der Lüfter läuft ohne Last hoch, die Scheibe hebt die Nase und setzt sie vor dem Landen ab
+	_touch += dt
+	lean = Transform2D.IDENTITY
+	if not Kit.calm:
+		var rise := clampf(g.vh / Rules.JUMP_UP, -1.0, 1.0) if high > 0.0 else 0.0
+		_tip = lerpf(_tip, rise * smoothstep(0.0, 0.5, high + absf(rise) * 0.3), 1.0 - exp(-(16.0 if high > 0.0 else 26.0) * dt))
+		blur = maxf(blur, 0.7 * minf(1.0, high))
+		var d := _heading
+		var f := LEAN * absf(_tip)
+		lean = Transform2D(Vector2(1.0 - f * d.x * d.x, -f * d.x * d.y), Vector2(-f * d.x * d.y, 1.0 - f * d.y * d.y), Vector2.ZERO)
+	for n in DISC:
+		layers[n].lean = lean
+	sit = 0.0 if Kit.calm else 0.075 * exp(-_touch * 9.0) * cos(_touch * 21.0)      # federt beim Aufsetzen kurz nach
+	var size := (1.0 + high * 0.2) * (1.0 - sit) * maxf(0.05, 1.0 + fall * 0.09) * (1.0 if ok else 1.25 - 0.25 * _gone) * (1.0 - 0.03 * _ramp(0.0, OFF_DOCK, off))
 	var dim := maxf(0.0, 1.0 + fall * 0.16) * seen * (1.0 - 0.72 * _ramp(OFF_CORE, OFF_DARK, off))
 	if fall == 0.0:
 		var s := 1.32 + high * 0.25
-		layers.disc_shade.put(pos.x + 0.1 + high * 0.34, pos.y + 0.14 + high * 0.42, s, s)
+		layers.disc_shade.put(pos.x + 0.1 + high * 0.34, pos.y + 0.14 + high * 0.42, s, s, 0.0, Color(1, 1, 1, 1.0 - 0.2 * high))
 		layers.under.put(pos.x, pos.y, 1.9, 1.9, 0.0, _flash_color if _flash > 0.05 else _charge_tone if charge != "" else BONE, 0.10 + charged * 0.22 + _flash * 0.35)
+	if absf(_tip) > 0.02 and high > 0.0:         # Seitenwand der gekippten Scheibe
+		for i in range(4, 0, -1):
+			var w := pos + _heading * _tip * WALL * size * i / 4.0
+			layers.disc.put(w.x, w.y, size, size, 0.0, Color.WHITE, dim * (0.62 if i == 4 else 0.34))
 	layers.disc.put(pos.x, pos.y, size, size, 0.0, Color.WHITE, dim)
 	if blur > 0.01:
 		layers.blur.put(pos.x, pos.y, size, size, 0.0, Color(1, 1, 1, blur), dim)

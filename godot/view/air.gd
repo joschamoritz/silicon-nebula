@@ -14,6 +14,7 @@ var _v: LevelView
 var _g: Rules
 var _low: Pen                  ## unter der Luft: Schienen und Sicherungsfelder
 var _pen: Pen
+var _cap: Pen                 ## die Sicherung um die Scheibe, eigene Fläche, damit sie mitkippt
 var _art := {}
 var _rails: Array[Dictionary] = []
 var _runs: Array[Dictionary] = []
@@ -22,6 +23,7 @@ var _fans: Array[Dictionary] = []
 var _rotors: Array[Dictionary] = []
 var _time := 0.0
 var _had := false
+const RING := 0.80             ## Halbmesser des äußeren Kontaktrings am Ziel
 var _on := -1.0                ## s, seit die Scheibe eine Sicherung trägt
 var _off := -1.0               ## s, seit die Sicherung einen Treffer abgefangen hat
 var _dead := false
@@ -40,6 +42,7 @@ func _init(view: LevelView) -> void:
 	_art.wisch = load("res://art/extra/luftwisch.png")
 	_low = Pen.make(view, 26, _draw_low)
 	_pen = Pen.make(view, 27, _draw)
+	_cap = Pen.make(view, 27, _draw_shield)
 	_find_rails()
 	for y in _g.rows.size():
 		for c in 11:
@@ -191,6 +194,10 @@ func draw_frame(dt: float) -> void:
 		_off += dt
 	_low.refresh()
 	_pen.refresh()
+	_cap.transform = Transform2D.IDENTITY
+	_cap.refresh()
+	var at := _v.disc_at
+	_cap.transform = Transform2D(_v.lean.x, _v.lean.y, at - _v.lean * at) * _cap.transform
 
 
 func _cycle() -> float:
@@ -294,7 +301,6 @@ func _draw() -> void:
 	for q in _rotors:
 		if _seen(q.r.y, 4.5):
 			_draw_rotor(q)
-	_draw_shield()
 
 
 func _draw_fan(r: Dictionary) -> void:
@@ -409,17 +415,38 @@ func _draw_shield() -> void:
 	if _g.state != "play" and _g.state != "won":
 		return
 	var at := Vector2(_g.x, _g.y)
-	var k := 1.0 + maxf(0.0, _g.h) * 0.2
-	if _on >= 0.0:
+	var k := (1.0 + maxf(0.0, _g.h) * 0.2) * (1.0 - _v.sit)
+	if _on >= 0.0 and _g.state == "won":
+		_hand_over()
+	elif _on >= 0.0:
 		k *= 1.0 if Kit.calm else 1.0 + 0.35 * (1.0 - _snap(_on / 0.26))
 		var a := clampf(_on / 0.12, 0, 1)
-		_glass(_pen, at, k, a, 1.0, clampf(_on * 3.0, 0, 1))
-		_pen.img(_art["sicherung-kappen"], at.x, at.y, k, 0.0, Color(1, 1, 1, a))
+		_glass(_cap, at, k, a, 1.0, clampf(_on * 3.0, 0, 1))
+		_cap.img(_art["sicherung-kappen"], at.x, at.y, k, 0.0, Color(1, 1, 1, a))
 	elif _off >= 0.0 and _g.safe > 0.0:
 		var q := _g.safe / Rules.SHIELD
 		var a := clampf(q * 6.0, 0, 1)
-		_glass(_pen, at, k, a, maxf(0.02, q), 1.0)
-		_pen.img(_art["sicherung-kappen"], at.x, at.y, k, 0.0, Color(1, 1, 1, a))
+		_glass(_cap, at, k, a, maxf(0.02, q), 1.0)
+		_cap.img(_art["sicherung-kappen"], at.x, at.y, k, 0.0, Color(1, 1, 1, a))
 		var u := clampf(_off / 0.22, 0, 1)
 		for s: float in [-1.0, 1.0]:      # Zündblitz, wo der Draht reißt
-			_pen.glow(at.x, at.y + s * 0.605 * k, 0.45 * k, Color(Color("ffe0ae"), 1.0 - u))
+			_cap.glow(at.x, at.y + s * 0.605 * k, 0.45 * k, Color(Color("ffe0ae"), 1.0 - u))
+
+
+## Am Ziel: Die Sicherung fährt mit in die Fassung. Dort löst sich das Glas, ihr Glühdraht weitet sich zum äußeren Kontaktring
+## und zündet ihn. Fertig, bevor die drei Kontaktringe des Ziels angehen
+func _hand_over() -> void:
+	var done: float = _v.done_t
+	var at := _v.disc_at
+	var gone := LevelView._ramp(0.12, LevelView.GRIP[0] + 0.06, done)
+	if gone < 1.0:
+		_glass(_cap, at, 1.0 + 0.06 * gone, 1.0 - gone, 1.0, 1.0)
+		_cap.img(_art["sicherung-kappen"], at.x, at.y, 1.0 + 0.12 * gone, 0.0, Color(1, 1, 1, 1.0 - gone))
+	if Kit.calm:
+		return
+	var e := LevelView._ramp(LevelView.DOCK, LevelView.PINS[0] + 0.04, done)
+	var a := LevelView._ramp(0.12, 0.24, done) * (1.0 - LevelView._ramp(LevelView.PINS[0], LevelView.PINS[0] + 0.14, done))
+	var r := lerpf(0.605, RING, e)
+	_cap.ring(at.x, at.y, r, Color(GOLD, 0.30 * a), 0.16)
+	_cap.ring(at.x, at.y, r, Color(Color("ffc15a"), a), 0.045)
+	_cap.ring(at.x, at.y, r, Color(Color("fff0c4"), a), 0.018)
