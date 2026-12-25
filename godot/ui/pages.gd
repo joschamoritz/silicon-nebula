@@ -37,6 +37,8 @@ var music := true
 var buzz := true
 var motor := false             ## das Gerät kann vibrieren, sonst fehlt der Schalter
 var tilt := false
+var grade := 1                 ## Schwierigkeit: 0 entspannt, 1 normal, 2 anspruchsvoll
+var held := false              ## die Einstellungen sind aus der Pause geöffnet
 var text := "godot"            ## offener Lizenztext: godot, sora oder die Nummer einer Komponente
 var text_from := "info"
 var wipe := false              ## es gibt Fortschritt und kein Level wartet in der Pause, dann führt eine Lötstelle zum Zurücksetzen
@@ -95,6 +97,7 @@ func build(m: String) -> Dictionary:
 		"levels": return _levels()
 		"settings": return _settings()
 		"reset": return _reset()
+		"grade": return _grade()
 		"pause": return _halt()
 		"round", "clear", "hold", "over": return _loop(m)
 	return _end()
@@ -1047,6 +1050,8 @@ func _settings() -> Dictionary:
 		items.append(btn(o[0], 6, y0, vw - 12, rh - 4, [["zu", jx - 6, jy - y0, jk]], [label], {"on": o[3]}))
 	wires.append(from_left([V(ML, rows[0].y), V(rows[0].cx - 44 * q, rows[0].y)]))
 	wires.append(from_pad("info"))
+	wires.append(seam("x-grade", [V(44, port()), V(64, grade_port()), V(vw + 8, grade_port())]))
+	items.append(btn("grade", 18, top0() - 9, 150, 48, [["lot", 26, 24, 0.56]], [tx("Schwierigkeit", "", 48, 14, 102, 0, true)]))
 	items.append(btn("info", vw - 132, top0() - 9, 112, 48, [["lot", 88, 24, 0.56]], [tx("Info", "", 0, 14, 68, 1.0, true)]))
 	if tilt:
 		items.append(btn("rezero", 8, DY - 26, 84, 74, [["lot", 36, 26, 0.7]], [tx("Nullpunkt", "", 0, 52, 84, 0, true)]))
@@ -1056,7 +1061,7 @@ func _settings() -> Dictionary:
 	var out := {
 		"main": "back", "head": ["Einstellungen", ""], "wires": wires, "items": items,
 		"low": func():
-			rail(2, vw - 112)
+			k.trace([V(2, port()), V(44, port())], 1.6, 0.75)
 			for r in rows:
 				var left: float = -20.0 if r.l else r.cx - 54 * q
 				k.pour(left, r.y - rh / 2 + 3, r.cx + 54 * q + 60 if r.l else vw - left + 20, rh - 6, 16)
@@ -1074,6 +1079,7 @@ func _settings() -> Dictionary:
 				if rh > 112:
 					k.fill(118.0 if r.l else 102 * q + 22, r.y - rh / 2 + 12, vw - 228 if r.l else 82.0, 52 if rh > 150 else 27, i * 4 + 1)
 			k.put("loch", vw - 44, port(), 0.56)
+			k.put("loch", 44, port(), 0.56)
 			if wipe:
 				k.put("loch", vw - 44, DY, 0.7)
 			if tilt:
@@ -1126,6 +1132,56 @@ func _steel_disc(p: Vector2, r: float) -> void:
 		uv.append(V(0.5, 0.5) + v * 0.5)
 	k.c.draw_colored_polygon(k.pxs(pts), Color.WHITE, uv, _steel)
 	k.ring(p, r, Color("4d5356"), 0.6)
+
+
+# ---------------------------------------------------------------- Schwierigkeit: drei Leiterbahnen, je schmaler, desto weniger Spielraum
+## Höhe der Bahn von der Taste „Schwierigkeit“ zu ihrer Seite, über der Taste „Info“ hinweg
+func grade_port() -> float:
+	return port() - 20
+
+
+func _grade() -> Dictionary:
+	var sm := small()
+	var l0 := top0() + (23.0 if sm else 26.0) * 1.12 + (14.0 if sm else 15.0) * 1.35 + (20 if sm else 34)
+	var bus := low() - 2
+	var gap := 6.0 if sm else 12.0
+	var room := bus - 12 - l0
+	var rh := minf((room - 2 * gap) / 3, 78.0 if sm else 96.0)
+	var y0 := l0 + (room - 3 * rh - 2 * gap) * 0.3
+	var px := vw - 44
+	var wires := [seam("in", [V(-8, grade_port()), V(ML, grade_port()), V(ML, DY), V(vw / 2 - DR + 4, DY)])]
+	var items := []
+	var ys := range(3).map(func(i): return y0 + i * (rh + gap) + rh / 2)
+	var list := [["Entspannt", "Mehr Zeit, mehr Halt"], ["Normal", "So ist es gedacht"], ["Anspruchsvoll", "Keine Nachsicht"]]
+	for i in 3:
+		wires.append({"id": "g%d" % i, "p": [V(vw / 2, DY - DR + 4), V(vw / 2, bus), V(px, bus), V(px, ys[i])]})
+		items.append(btn("g%d" % i, 16, ys[i] - rh / 2, vw - 24, rh, [["lot", px - 16, rh / 2, 0.8]], [tx(list[i][0], list[i][1], 66, rh / 2 - (18 if sm else 21), vw - 170)], {"on": grade == i}))
+	var free: float = bus - ys[2] - rh / 2
+	var out := {
+		"main": "back", "title": true, "head": ["Schwierigkeit", "Gilt ab der nächsten Scheibe." if held else "Gilt nicht im Idle Loop."], "wires": wires, "items": items,
+		"low": func():
+			if free > 70:
+				k.bundle([V(24, bus - free / 2), V(vw / 2 - 30, bus - free / 2)], 5, {"vs": 1, "ve": 1})
+			corners(),
+		"high": func():
+			for i in 3:
+				k.nine("modul", 16, ys[i] - rh / 2, vw - 100, rh, 0.5)
+				_lane(V(48, ys[i]), rh - 26, [26.0, 15.0, 5.0][i])
+				k.put("loch", px, ys[i], 0.8)}
+	return out
+
+
+## Ausschnitt mit einer Leiterbahn der Breite w, darauf die Scheibe: So viel Platz bleibt ihr
+func _lane(p: Vector2, h: float, w: float) -> void:
+	k.area(Kit.cham(p.x - 17, p.y - h / 2, 34, h, 5), Color("050607"))
+	k.line(Kit.shut(Kit.cham(p.x - 17, p.y - h / 2, 34, h, 5)), Color(1, 1, 1, 0.13), 1)
+	var a := p - V(0, h / 2 - 1)
+	var b := p + V(0, h / 2 - 1)
+	k.line([a, b], Color("8f6a20"), w)
+	k.line([a, b], Color("a67a28"), w - 1.6)
+	k.line([a - V(w / 2 - 1.2, 0), b - V(w / 2 - 1.2, 0)], Color("ffe39a", 0.7), 0.9)
+	k.glow(_shade, p + V(1.5, 2.5), 12)
+	k.fan("", p, 9.5 * 74 / 54, 0.3)
 
 
 # ---------------------------------------------------------------- Fortschritt zurücksetzen: Löschbrücke wie auf einer Hauptplatine

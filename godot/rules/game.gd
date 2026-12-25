@@ -96,6 +96,10 @@ const R_OVER := 0.7
 ## Unsichtbare Hilfe je Stufe: Schüsse langsamer, Pausen länger (Anteil), Platten halten länger (Sekunden), mehr Überhang bis zum Sturz.
 ## H_BACK = Kontrollpunkte ohne Verlust, nach denen es eine Stufe zurückgeht
 const H_MOST := 3
+## Schwierigkeit: entspannt gilt immer die volle Hilfe, normal steigt sie mit den Verlusten, anspruchsvoll gibt es keine
+const RELAXED := 0
+const NORMAL := 1
+const HARD := 2
 const H_SLOW := 0.1
 const H_PAUSE := 0.1
 const H_HOLD := 0.1
@@ -151,6 +155,7 @@ var shield := false
 var safe := 0.0              ## Sekunden Schutz nach einem abgefangenen Treffer
 var fair := false             ## Endlosrunde: keine Hilfe, keine Scheibe für Zellen, ungesicherte Zellen kommen nach einem Verlust zurück
 var help := 0                ## Hilfestufe, wirkt beim nächsten Einsetzen
+var grade := NORMAL          ## gewählte Schwierigkeit, wirkt beim nächsten Einsetzen
 var praise: Array[Dictionary] = []     ## Stellen, deren Bewältigung gelobt wird
 var rushing := 0.0           ## Tempo der Strecke, auf der die Scheibe gerade treibt
 var pushing := false
@@ -201,8 +206,9 @@ var _last_gate := -1
 
 
 ## level_help: Hilfestufe zu Beginn. level_praise: gelobte Stellen als [Reihe, Wort, Spalte der Hauptleitung]
-func _init(level_rows: Array, level_help := 0, level_praise := []) -> void:
+func _init(level_rows: Array, level_help := 0, level_praise := [], level_grade := NORMAL) -> void:
 	rows = level_rows
+	grade = level_grade
 	help = level_help
 	for p in level_praise:
 		praise.append({"y": float(p[0]), "x": float(p[2]), "word": p[1], "done": false})
@@ -442,10 +448,11 @@ func overhang() -> Array:
 
 ## Hilfestufe anwenden. Nur beim Einsetzen der Scheibe, damit der Takt nie mitten in der Bewegung wechselt
 func _ease() -> void:
-	_slow = 1.0 - H_SLOW * help
-	pause = 1.0 + H_PAUSE * help
-	hold = PLATE_HOLD + H_HOLD * help
-	tip = TIP + H_TIP * help
+	var much := 0 if fair or grade == HARD else H_MOST if grade == RELAXED else help
+	_slow = 1.0 - H_SLOW * much
+	pause = 1.0 + H_PAUSE * much
+	hold = PLATE_HOLD + H_HOLD * much
+	tip = TIP + H_TIP * much
 	for t in turrets:
 		t.every = t.base * pause
 

@@ -292,11 +292,45 @@ func _run(size: Vector2i) -> void:
 	await _press("L2")
 	_check(_menu._page.d.tones.is_empty(), "danach steht alles still")
 	await _shot("fertig")
+	await _grade()
 	await _reset()
 	var open := Words.missing.filter(func(q): return not q.contains("github.io") and not q.ends_with(" entries"))
 	_check(open.is_empty(), "alle Texte übersetzt %s" % [open])
 	print("%d Prüfungen fehlgeschlagen" % _bad if _bad else "Menü in Ordnung")
 	quit(_bad)
+
+
+## Schwierigkeit: gilt beim nächsten Start, im angehaltenen Level ab der nächsten Scheibe, nie in der Endlosrunde
+func _grade() -> void:
+	_main.progress.set_option("story", true)
+	_menu.show_page("levels", true)
+	await _wait(1.0)
+	await _press("set")
+	await _press("grade")
+	await _expect("grade")
+	_check(_menu.pages.grade == Rules.NORMAL, "Vorgabe ist normal")
+	await _press("g0")
+	await _shot("entspannt")
+	_check(Progress.new(FILE).get_grade() == Rules.RELAXED, "Entspannt ist gespeichert")
+	await _back("settings")
+	await _back("levels")
+	_menu.press("start")
+	await _wait(2.5)
+	_check(_menu.mode == "game" and _main.g.grade == Rules.RELAXED and _main.g.pause > 1.2, "Level läuft mit voller Hilfe")
+	_menu.pause()
+	await _wait(1.5)
+	await _press("set")
+	await _press("grade")
+	await _press("g2")
+	await _shot("anspruchsvoll")
+	_check(_main.g.grade == Rules.HARD and _main.g.pause > 1.2, "im Lauf erst ab der nächsten Scheibe")
+	await _back("settings")
+	await _back("pause")
+	_main.run = Endless.new(7)
+	_main.set_grade(Rules.RELAXED)
+	_check(_main.g.grade == Rules.HARD, "eine Endlosrunde bleibt unberührt")
+	_main.run = null
+	_main.set_grade(Rules.HARD)
 
 
 ## Alles von vorn: aus der Pause nicht, ein Doppeltipp löscht nichts, erst der bestätigte Tipp
@@ -329,7 +363,7 @@ func _reset() -> void:
 	await _shot("geloescht")
 	var disk := Progress.new(FILE)
 	_check(_menu.mode == "reset" and not _main.has_progress() and not disk.any() and not disk.get_option("story"), "gelöscht, auch auf dem Gerät")
-	_check(not disk.get_option("music") and disk.get_option("sound"), "Einstellungen bleiben")
+	_check(not disk.get_option("music") and disk.get_option("sound") and disk.get_grade() == Rules.HARD, "Einstellungen bleiben")
 	await _back("settings")
 	_check(not _menu._page.d.items.any(func(o): return o.id == "reset"), "danach fehlt die Taste")
 	await _back("levels")
@@ -338,8 +372,11 @@ func _reset() -> void:
 	await _shot("von-vorn")
 
 
+## Stockt der Rechner, zählt das Bild nur ein Zehntel: Sonst wäre die Zeit um, bevor eine Berührung verarbeitet ist
 func _wait(sec: float) -> void:
-	await create_timer(sec).timeout
+	while sec > 0:
+		await process_frame
+		sec -= minf(root.get_process_delta_time(), 0.1)
 
 
 func _check(ok: bool, what: String) -> void:
@@ -418,7 +455,7 @@ func _ports() -> void:
 	var was := [pages.text, pages.text_from]
 	pages.result = {"won": true, "cells": 9, "lost": 1, "now": [true, false, false]}
 	for q in [["setup", "x-tilt", "zero"], ["setup", "x-finger", "levels"], ["setup", "x-tilt", "none"], ["none", "x-finger", "levels"], ["zero", "x-ready", "levels"],
-			["zero", "x-done", "settings"], ["levels", "x-set", "settings"], ["pause", "x-set", "settings"], ["end", "x-levels", "levels"], ["settings", "x-info", "info"], ["settings", "x-reset", "reset"],
+			["zero", "x-done", "settings"], ["levels", "x-set", "settings"], ["pause", "x-set", "settings"], ["end", "x-levels", "levels"], ["settings", "x-info", "info"], ["settings", "x-grade", "grade"], ["settings", "x-reset", "reset"],
 			["info", "x-parts", "parts"], ["info", "x-godot", "text"], ["info", "x-sora", "text"], ["parts", "x-c", "text"]]:
 		pages.text = "0" if q[0] == "parts" else "godot"
 		pages.text_from = q[0]

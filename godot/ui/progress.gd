@@ -7,7 +7,7 @@ extends RefCounted
 const FIRST := ["first-trace", "open-circuit", "logic-gate", "jumper", "crosstalk", "data-bus", "push-pull", "induction", "cold-joint", "silicon-core"]
 
 var _file: String
-var _data := {"version": 1, "stars": {}, "open": [], "sound": true, "music": true, "buzz": true, "story": false, "round": {}, "best": {"points": 0, "done": 0}}
+var _data := {"version": 1, "stars": {}, "open": [], "sound": true, "music": true, "buzz": true, "grade": Rules.NORMAL, "story": false, "round": {}, "best": {"points": 0, "done": 0}}
 
 
 func _init(file := "user://progress.json") -> void:
@@ -45,6 +45,8 @@ func _take(old: Dictionary) -> void:
 		for key in _data.best:
 			if old.best.get(key) is float:
 				_data.best[key] = maxi(0, int(old.best[key]))
+	if old.get("grade") is float and old.grade in [0.0, 1.0, 2.0]:
+		_data.grade = int(old.grade)
 	for key in ["sound", "music", "buzz", "story"]:
 		if old.get(key) is bool:
 			_data[key] = old[key]
@@ -97,6 +99,15 @@ func get_option(key: String) -> bool:
 
 func set_option(key: String, on: bool) -> void:
 	_data[key] = on
+	_save()
+
+
+func get_grade() -> int:
+	return _data.grade
+
+
+func set_grade(nr: int) -> void:
+	_data.grade = nr
 	_save()
 
 

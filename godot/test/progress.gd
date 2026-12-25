@@ -39,14 +39,33 @@ func _init() -> void:
 	p.close_round(500, 3)
 	p.set_round({"stage": 2})
 	_check(p.any(), "Fortschritt wird erkannt")
+	_check(p.get_grade() == Rules.NORMAL, "Schwierigkeit: normal, solange nichts gewählt ist")
+	p.set_grade(Rules.HARD)
 	p.reset()
 	for end in ["", ".old"]:
 		p = Progress.new(FILE + end)
 		_check(not p.any() and p.stars("first-trace") == [false, false, false] and not p.is_open("open-circuit") and p.get_round() == {} and p.best() == {"points": 0, "done": 0} and not p.get_option("story"), "zurückgesetzt" + end)
-		_check(not p.get_option("music") and p.get_option("sound"), "Einstellungen bleiben" + end)
+		_check(not p.get_option("music") and p.get_option("sound") and p.get_grade() == Rules.HARD, "Einstellungen bleiben" + end)
+	_grades()
 	_put({})
 	print("%d Prüfungen fehlgeschlagen" % _bad if _bad else "Spielstand in Ordnung")
 	quit(_bad)
+
+
+## Hilfe beim ersten Einsetzen und nach zwei Verlusten: entspannt immer voll, anspruchsvoll nie, normal steigend
+func _grades() -> void:
+	var rows: Array = JSON.parse_string(FileAccess.get_file_as_string("res://data/levels.json"))[8].rows
+	for q in [[Rules.RELAXED, 3, 3], [Rules.NORMAL, 0, 2], [Rules.HARD, 0, 0]]:
+		var got := []
+		for help in [0, 2]:
+			var g := Rules.new(rows, help, [], q[0])
+			got.append(roundi((g.pause - 1) / Rules.H_PAUSE))
+		_check(got == [q[1], q[2]], "Schwierigkeit %d: Hilfe %s" % [q[0], got])
+	var old := Rules.new(rows, 2, [], Rules.RELAXED)
+	old.grade = Rules.HARD
+	_check(old.pause > 1, "mitten im Lauf ändert sich nichts")
+	old._ease()
+	_check(old.pause == 1, "ab der nächsten Scheibe gilt die neue Wahl")
 
 
 func _put(files: Dictionary) -> void:

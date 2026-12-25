@@ -11,6 +11,7 @@ const CAP := {"start": "Los", "tilt": "Neigen", "finger": "Finger", "zero": "Nul
 	"begin": "Los", "goon": "Weiter|Pause", "resume": "Weiter|Pause", "anew": "Noch einmal", "onward": "Weiter|nächstes"}
 ## Tasten, die etwas verwerfen: Rückfrage auf der Taste und Folge unter dem Lüfter
 const SURE := {"new": ["Wirklich neu?", "Die offene Runde endet"], "again": ["Wirklich neu?", "Dieser Versuch endet"], "levels": ["Wirklich raus?", "Dieser Versuch endet"], "wipe": ["Wirklich löschen?", "Das ist endgültig"]}
+const GRADES := ["g0", "g1", "g2"]    ## Schwierigkeit: Entspannt, Normal, Anspruchsvoll
 const TRAVEL := 70.0
 const ROLL := 0.32             ## so lange rollt die Kugel nach dem Setzen in die Mitte
 const SAID := 1.6              ## so lange steht „Gesetzt“ da
@@ -281,6 +282,8 @@ func _refresh() -> void:
 	pages.buzz = host.progress.get_option("buzz")
 	pages.motor = host.motor
 	pages.tilt = host.tilt_on
+	pages.grade = host.progress.get_grade()
+	pages.held = _back_to == "pause"
 	pages.round = host.round_info()
 	pages.wipe = host.has_progress() and _back_to != "pause"
 	if mode == "start":
@@ -360,6 +363,8 @@ func _build(m: String) -> Page:
 func _now(m: String, d: Dictionary) -> Array:
 	if m == "settings":
 		return ["sound", "music", "buzz", "control"].filter(func(i): return pages.tilt if i == "control" else pages.get(i))
+	if m == "grade":
+		return [GRADES[pages.grade]]
 	if m == "levels":
 		return ["L%d" % pages.sel]
 	if m == "zero":
@@ -976,6 +981,15 @@ func press(id: String, linked := false) -> void:
 			_page.d.turned = _page.age
 			ticked.emit(60, 0.8)
 		return
+	if GRADES.has(id):
+		if GRADES[pages.grade] != id:
+			pages.grade = GRADES.find(id)
+			host.set_grade(pages.grade)
+			clicked.emit(170.0, 0.35)
+			for o in _page.d.items:
+				o.on = o.id == id
+			_light(_now(mode, _page.d))
+		return
 	if id == "zero":
 		_center()
 		return
@@ -1096,9 +1110,11 @@ func _act(id: String) -> void:
 			pages.zero_out = "done"
 			show_page("zero")
 		"back":
-			show_page({"settings": _back_to, "reset": "settings", "info": "settings", "parts": "info", "text": pages.text_from}[mode])
+			show_page({"settings": _back_to, "reset": "settings", "grade": "settings", "info": "settings", "parts": "info", "text": pages.text_from}[mode])
 		"info":
 			show_page("info")
+		"grade":
+			show_page("grade")
 		"reset":
 			show_page("reset")
 		"wipe":
@@ -1182,7 +1198,7 @@ func _input(e: InputEvent) -> void:
 				press("play")
 			elif mode == "hold":
 				press("resume")
-			elif mode in ["settings", "reset", "info", "parts", "text"]:
+			elif mode in ["settings", "reset", "grade", "info", "parts", "text"]:
 				press("back")
 		elif e.keycode == KEY_ENTER and _page and mode != "game":
 			press(_page.d.main)

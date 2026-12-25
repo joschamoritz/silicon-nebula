@@ -104,6 +104,9 @@ func _item(out: Array[Dictionary], o: Dictionary) -> void:
 		if o.id in ["sound", "music", "buzz", "control"]:
 			role = AccessibilityServer.ROLE_CHECK_BUTTON
 			more.on = o.on
+		elif Menu.GRADES.has(o.id):
+			role = AccessibilityServer.ROLE_RADIO_BUTTON
+			more.on = o.on
 		elif Licenses.LINKS.has(o.id):
 			role = AccessibilityServer.ROLE_LINK
 	elif o.id == "round":

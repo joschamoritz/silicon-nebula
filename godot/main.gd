@@ -140,6 +140,13 @@ func set_option(key: String, on: bool) -> void:
 			sound.set_option(key, on)
 
 
+## Schwierigkeit, siehe Rules.grade. Im angehaltenen Level gilt sie ab der nächsten Scheibe
+func set_grade(nr: int) -> void:
+	progress.set_grade(nr)
+	if g and not run:
+		g.grade = nr
+
+
 func play(nr: int, fresh: bool) -> void:
 	if fresh:
 		run = null
@@ -230,7 +237,7 @@ func begin() -> void:
 	# Wer alle Scheiben verloren hat, beginnt dasselbe Level mit der erreichten Hilfestufe
 	var help := g.help if g and g.state == "over" and _last == level else 0
 	_last = level
-	g = Rules.new(_levels[level].rows, help, _levels[level].get("praise", []))
+	g = Rules.new(_levels[level].rows, help, _levels[level].get("praise", []), progress.get_grade())
 	view = LevelView.new()
 	add_child(view)
 	view.setup(g, level, level == _levels.size() - 1, slabs)
