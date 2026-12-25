@@ -10,7 +10,7 @@ signal ticked(ms: int, power: float)           ## feines Ticken in der Hand
 const CAP := {"start": "Los", "tilt": "Neigen", "finger": "Finger", "zero": "Nullpunkt setzen", "ready": "Weiter|nächstes", "done": "Zurück", "back": "Zurück", "play": "Weiter|Pause", "next": "Weiter|nächstes", "again": "Nochmal", "levels": "Level wählen",
 	"begin": "Los", "goon": "Weiter|Pause", "resume": "Weiter|Pause", "anew": "Noch einmal", "onward": "Weiter|nächstes"}
 ## Tasten, die etwas verwerfen: Rückfrage auf der Taste und Folge unter dem Lüfter
-const SURE := {"new": ["Wirklich neu?", "Die offene Runde endet"], "again": ["Wirklich neu?", "Dieser Versuch endet"], "levels": ["Wirklich raus?", "Dieser Versuch endet"]}
+const SURE := {"new": ["Wirklich neu?", "Die offene Runde endet"], "again": ["Wirklich neu?", "Dieser Versuch endet"], "levels": ["Wirklich raus?", "Dieser Versuch endet"], "wipe": ["Wirklich löschen?", "Das ist endgültig"]}
 const TRAVEL := 70.0
 const ROLL := 0.32             ## so lange rollt die Kugel nach dem Setzen in die Mitte
 const SAID := 1.6              ## so lange steht „Gesetzt“ da
@@ -282,6 +282,7 @@ func _refresh() -> void:
 	pages.motor = host.motor
 	pages.tilt = host.tilt_on
 	pages.round = host.round_info()
+	pages.wipe = host.has_progress() and _back_to != "pause"
 	if mode == "start":
 		pages.sel = pages.up_next() if pages.up_next() else pages.levels.size()
 		pages.level = pages.sel
@@ -400,6 +401,8 @@ func show_page(m: String, still := false) -> void:
 	_boost = 1.0
 	_pressed.clear()
 	_sure = ""
+	if m != "reset":
+		pages.wiped = {}
 	_refresh()
 	var old := _world.get_children()
 	var p := _build(m)
@@ -1009,11 +1012,15 @@ func press(id: String, linked := false) -> void:
 		_shake(id)
 		_label(Words.t("Öffnet sich nach Level %s", [pages.levels.size()]), true)
 		return
-	if id != _sure and (id == "new" or (mode == "pause" and SURE.has(id) and host.at_stake())):    # etwas geht verloren, darum einmal nachfragen
+	if id != _sure and (id in ["new", "wipe"] or (mode == "pause" and SURE.has(id) and host.at_stake())):    # etwas geht verloren, darum einmal nachfragen
 		_sure = id
 		clicked.emit(170.0, 0.3)
 		_page.over.queue_redraw()
 		_label(Words.t(SURE[id][1]), true)
+		if id == "wipe":                         # die Steckbrücke hebt sich an
+			_page.d.armed = _page.age
+		return
+	if id == "wipe" and _page.age - _page.d.armed < 0.6:         # ein Doppeltipp löscht nichts
 		return
 	var row := id.begins_with("c") and id.substr(1).is_valid_int()
 	busy = true
@@ -1089,9 +1096,15 @@ func _act(id: String) -> void:
 			pages.zero_out = "done"
 			show_page("zero")
 		"back":
-			show_page({"settings": _back_to, "info": "settings", "parts": "info", "text": pages.text_from}[mode])
+			show_page({"settings": _back_to, "reset": "settings", "info": "settings", "parts": "info", "text": pages.text_from}[mode])
 		"info":
 			show_page("info")
+		"reset":
+			show_page("reset")
+		"wipe":
+			pages.wiped = {"stars": pages.levels.map(func(l): return l.stars), "best": pages.round.best, "open": pages.round.open}
+			host.reset_progress()
+			show_page("reset")
 		"parts":
 			_parts_at = 0
 			show_page("parts")
@@ -1169,7 +1182,7 @@ func _input(e: InputEvent) -> void:
 				press("play")
 			elif mode == "hold":
 				press("resume")
-			elif mode in ["settings", "info", "parts", "text"]:
+			elif mode in ["settings", "reset", "info", "parts", "text"]:
 				press("back")
 		elif e.keycode == KEY_ENTER and _page and mode != "game":
 			press(_page.d.main)

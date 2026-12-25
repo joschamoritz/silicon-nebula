@@ -163,6 +163,26 @@ func round_info() -> Dictionary:
 	return {"best": progress.best().points, "far": progress.best().done, "open": {"stage": int(open.stage) + 1, "points": int(open.points), "lives": int(open.lives)} if begun else {}}
 
 
+func has_progress() -> bool:
+	return progress.any()
+
+
+## Alles von vorn, nur die Einstellungen bleiben. Das Menü vergisst auch, was es schon als fertig gezeigt hat
+func reset_progress() -> void:
+	progress.reset()
+	run = null
+	level = 0
+	_last = -1
+	_sum = {}
+	menu.pages.sel = 1
+	menu.pages.level = 1
+	menu.pages.was = 0
+	menu.pages.seen = 0
+	menu.pages.closed = {}
+	menu.pages.result = {}
+	menu._refresh()
+
+
 func run_info() -> Dictionary:
 	return {"stage": run.stage + 1, "lives": run.lives}
 

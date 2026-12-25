@@ -109,6 +109,19 @@ func record(id: String, won: bool, cells: int, total: int, lost: int) -> Array:
 	return now
 
 
+## Gibt es etwas zum Zurücksetzen? Eine eben begonnene Runde ohne Ergebnis zählt nicht
+func any() -> bool:
+	return _data.stars.values().any(func(s): return s.has(true)) or _data.best.points > 0 or _data.best.done > 0 or int(_data.round.get("stage", 0)) > 0 or int(_data.round.get("lives", Rules.LIVES)) < Rules.LIVES
+
+
+## Von vorn: Sterne, offene Level, Anfang, Endlosrunde und Bestwerte weg, die Einstellungen bleiben.
+## Zweimal gesichert, sonst läge der alte Stand noch als Reserve daneben und käme nach einem Schaden zurück
+func reset() -> void:
+	_data.merge({"stars": {}, "open": [], "story": false, "round": {}, "best": {"points": 0, "done": 0}}, true)
+	_save()
+	_save()
+
+
 ## Erst vollständig daneben schreiben, dann tauschen; der vorige Stand bleibt als Reserve liegen.
 ## Bricht die App dazwischen ab, ist immer mindestens eine der drei Dateien ganz.
 func _save() -> void:

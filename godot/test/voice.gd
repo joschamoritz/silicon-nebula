@@ -67,7 +67,7 @@ func _pages(s: Array) -> void:
 	var lost := []
 	for tilt in [false, true]:
 		_main.tilt_on = tilt
-		for m in ["setup", "none", "zero", "levels", "settings", "pause", "end", "round", "hold", "clear", "over", "info", "parts", "text"]:
+		for m in ["setup", "none", "zero", "levels", "settings", "reset", "pause", "end", "round", "hold", "clear", "over", "info", "parts", "text"]:
 			pages.level = 1
 			pages.text = "0"
 			pages.text_from = "parts"

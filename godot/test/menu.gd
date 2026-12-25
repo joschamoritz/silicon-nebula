@@ -292,10 +292,50 @@ func _run(size: Vector2i) -> void:
 	await _press("L2")
 	_check(_menu._page.d.tones.is_empty(), "danach steht alles still")
 	await _shot("fertig")
+	await _reset()
 	var open := Words.missing.filter(func(q): return not q.contains("github.io") and not q.ends_with(" entries"))
 	_check(open.is_empty(), "alle Texte übersetzt %s" % [open])
 	print("%d Prüfungen fehlgeschlagen" % _bad if _bad else "Menü in Ordnung")
 	quit(_bad)
+
+
+## Alles von vorn: aus der Pause nicht, ein Doppeltipp löscht nichts, erst der bestätigte Tipp
+func _reset() -> void:
+	_main.progress.close_round(2079, 7)
+	_main.progress.set_option("music", false)
+	_menu._back_to = "pause"
+	_menu.show_page("settings", true)
+	_check(not _menu._page.d.items.any(func(o): return o.id == "reset"), "aus der Pause kein Zurücksetzen")
+	_menu.show_page("levels", true)
+	await _wait(1.0)
+	await _press("set")
+	await _press("reset")
+	await _expect("reset")
+	await _tap(_spot("wipe"))
+	await _wait(0.1)
+	await _tap(_spot("wipe"))
+	await _wait(0.4)
+	_check(_main.has_progress() and _menu._sure == "wipe", "Doppeltipp fragt nur nach")
+	await _shot("nachfrage")
+	await _back("settings")
+	_check(_main.has_progress(), "Zurück löscht nichts")
+	await _press("reset")
+	await _tap(_spot("wipe"))
+	await _wait(0.9)
+	await _tap(_spot("wipe"))
+	await _wait(0.9)
+	await _shot("loeschen")
+	await _wait(2.0)
+	await _shot("geloescht")
+	var disk := Progress.new(FILE)
+	_check(_menu.mode == "reset" and not _main.has_progress() and not disk.any() and not disk.get_option("story"), "gelöscht, auch auf dem Gerät")
+	_check(not disk.get_option("music") and disk.get_option("sound"), "Einstellungen bleiben")
+	await _back("settings")
+	_check(not _menu._page.d.items.any(func(o): return o.id == "reset"), "danach fehlt die Taste")
+	await _back("levels")
+	_check(_menu.pages.levels.filter(func(l): return l.open).size() == 1 and _menu.pages.sel == 1 and _menu.pages.up_next() == 1 and not _menu.pages.loop_open(), "nur Level 1 ist offen")
+	_check(_main._tale_due(), "der Anfang läuft wieder")
+	await _shot("von-vorn")
 
 
 func _wait(sec: float) -> void:
@@ -378,7 +418,7 @@ func _ports() -> void:
 	var was := [pages.text, pages.text_from]
 	pages.result = {"won": true, "cells": 9, "lost": 1, "now": [true, false, false]}
 	for q in [["setup", "x-tilt", "zero"], ["setup", "x-finger", "levels"], ["setup", "x-tilt", "none"], ["none", "x-finger", "levels"], ["zero", "x-ready", "levels"],
-			["zero", "x-done", "settings"], ["levels", "x-set", "settings"], ["pause", "x-set", "settings"], ["end", "x-levels", "levels"], ["settings", "x-info", "info"],
+			["zero", "x-done", "settings"], ["levels", "x-set", "settings"], ["pause", "x-set", "settings"], ["end", "x-levels", "levels"], ["settings", "x-info", "info"], ["settings", "x-reset", "reset"],
 			["info", "x-parts", "parts"], ["info", "x-godot", "text"], ["info", "x-sora", "text"], ["parts", "x-c", "text"]]:
 		pages.text = "0" if q[0] == "parts" else "godot"
 		pages.text_from = q[0]

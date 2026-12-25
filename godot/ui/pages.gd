@@ -39,6 +39,8 @@ var motor := false             ## das Gerät kann vibrieren, sonst fehlt der Sch
 var tilt := false
 var text := "godot"            ## offener Lizenztext: godot, sora oder die Nummer einer Komponente
 var text_from := "info"
+var wipe := false              ## es gibt Fortschritt und kein Level wartet in der Pause, dann führt eine Lötstelle zum Zurücksetzen
+var wiped := {}                ## gerade gelöscht: Sterne je Level (stars), best und open der Endlosrunde, für den Ablauf danach
 var zeroed := false            ## Der Nullpunkt gilt, die Nullpunktseite darf verlassen werden
 var zero_out := "ready"        ## Lüfter der Nullpunktseite danach: „ready“ geht weiter, „done“ zurück zu den Einstellungen
 var _halo := Kit.radial([[0.0, "ff961457"], [0.1, "ff961457"], [1.0, "ff8c0a00"]])
@@ -92,6 +94,7 @@ func build(m: String) -> Dictionary:
 		"zero": return _zero()
 		"levels": return _levels()
 		"settings": return _settings()
+		"reset": return _reset()
 		"pause": return _halt()
 		"round", "clear", "hold", "over": return _loop(m)
 	return _end()
@@ -1047,6 +1050,9 @@ func _settings() -> Dictionary:
 	items.append(btn("info", vw - 132, top0() - 9, 112, 48, [["lot", 88, 24, 0.56]], [tx("Info", "", 0, 14, 68, 1.0, true)]))
 	if tilt:
 		items.append(btn("rezero", 8, DY - 26, 84, 74, [["lot", 36, 26, 0.7]], [tx("Nullpunkt", "", 0, 52, 84, 0, true)]))
+	if wipe:
+		wires.append(seam("x-reset", [V(vw - 44, DY), V(vw - 26, DY + 18), V(vw + 8, DY + 18)]))
+		items.append(btn("reset", vw - 108, DY - 26, 100, 74, [["lot", 64, 26, 0.7]], [tx("Neu anfangen", "", 0, 52, 100, 1.0, true)]))
 	var out := {
 		"main": "back", "head": ["Einstellungen", ""], "wires": wires, "items": items,
 		"low": func():
@@ -1068,6 +1074,8 @@ func _settings() -> Dictionary:
 				if rh > 112:
 					k.fill(118.0 if r.l else 102 * q + 22, r.y - rh / 2 + 12, vw - 228 if r.l else 82.0, 52 if rh > 150 else 27, i * 4 + 1)
 			k.put("loch", vw - 44, port(), 0.56)
+			if wipe:
+				k.put("loch", vw - 44, DY, 0.7)
 			if tilt:
 				k.put("loch", 44, DY, 0.7)}
 	if motor:                                    # der Motor bewegt sich, darum liegt er über den ruhenden Bildern
@@ -1118,6 +1126,118 @@ func _steel_disc(p: Vector2, r: float) -> void:
 		uv.append(V(0.5, 0.5) + v * 0.5)
 	k.c.draw_colored_polygon(k.pxs(pts), Color.WHITE, uv, _steel)
 	k.ring(p, r, Color("4d5356"), 0.6)
+
+
+# ---------------------------------------------------------------- Fortschritt zurücksetzen: Löschbrücke wie auf einer Hauptplatine
+## Oben, was verloren geht, unten die Steckbrücke. Umgesteckt löscht sie: Das Zinn verschwindet vom letzten Level an, das Zählwerk läuft auf null
+func _reset() -> Dictionary:
+	var sm := small()
+	var gone := not wiped.is_empty()
+	var stars: Array = wiped.stars if gone else levels.map(func(l): return l.stars)
+	var best: int = wiped.best if gone else round.best
+	var open: Dictionary = wiped.open if gone else round.open
+	var ask := ["Fortschritt zurücksetzen", "Lässt sich nicht rückgängig machen. Einstellungen bleiben."]
+	var h2 := 23.0 if sm else 26.0
+	var f := 14.0 if sm else 15.0
+	var bh := 62.0 if sm else 78.0
+	var by := low() - bh - 2
+	# Die Lage richtet sich immer nach der Frage, damit danach nichts springt
+	var l0 := top0() + k.wrap(Words.t(ask[0]), vw - 48, h2, 700, -0.035).size() * h2 * 1.12 + k.lines(Words.t(ask[1]), sub_wide(), f, 400).size() * f * 1.35 + (14 if sm else 24)
+	var room := by - l0 - (10 if sm else 20)
+	var loop: bool = best > 0 or not open.is_empty()
+	var m := 14.0 if sm else 20.0
+	var ix := 16 + m
+	var iw := vw - 32 - 2 * m
+	var cell := minf(iw / 8, 44)
+	var rest := 2 * m + 24 + 2 * cell
+	var wh := clampf(room - rest - 38, 40, 72)
+	var ch := minf(room, rest + (38 + wh if loop else 0.0))
+	var cy := l0 + maxf(0, (room - ch) * 0.3)
+	var ly := cy + m + 24 + 2 * cell + 8
+	var q := cell / 50
+	var at := func(i: int) -> Vector2: return V(ix + iw / 8 * (i % 8 + 0.5), cy + m + 24 + cell * (floorf(i / 8.0) + 0.5))
+	var done := 0 if gone else stars.filter(func(s): return s[0]).size()
+	var count := Words.t("%s von %s Level geschafft", [done, stars.size()])
+	var post := func(i: int) -> Vector2: return V(46 + i * 23, by + bh / 2)
+	var free := by - cy - ch
+	var out := {
+		"main": "back", "title": true, "head": ["Alles auf Anfang", "Die Geschichte beginnt von vorn."] if gone else ask, "armed": -9.0,
+		"said": [[count, Rect2(16, cy, vw - 32, m + 24 + 2 * cell)]] + ([["%s %s" % [Words.t("Bestwert"), number(0 if gone else best)], Rect2(16, ly, vw - 32, cy + ch - ly)]] if loop else []),
+		"wires": [seam("in", [V(-8, DY + 18), V(20, DY + 18), V(38, DY), V(vw / 2 - DR + 4, DY)]), {"id": "wipe", "p": [V(vw / 2, DY - DR + 4), V(vw / 2, by + bh - 4)]}],
+		"items": [] if gone else [btn("wipe", 16, by, vw - 32, bh, [], [tx("Löschen", "", 106, bh / 2 - (10 if sm else 11), vw - 150)])],
+		"low": func():
+			if free > 44:
+				for a in [-1, 1]:
+					k.bundle([V(vw / 2 + a * 46, cy + ch + free / 2), V(vw / 2 + a * (vw / 2 + 8), cy + ch + free / 2)], 5, {"vs": 1})
+			corners(),
+		"high": func():
+			k.nine("kern", 16, cy, vw - 32, ch, 0.72 if sm else 0.85)
+			k.row(count, ix, cy + m - 1, 17.5, 13, 400, Kit.MATT)
+			for i in stars.size():
+				var p: Vector2 = at.call(i)
+				if gone or not stars[i][0]:
+					k.put("padzu", p.x, p.y, q)
+				else:
+					_spot(p, q, stars[i], not stars[i].has(false))
+			if loop:
+				k.row(Words.t("Bestwert"), ix, ly, 17.5, 13, 400, Kit.MATT)
+				k.row(Words.t("Offene Runde: Etappe %s", [open.stage]) if open and not gone else "Idle Loop", ix + iw, ly, 17.5, 13, 400, Kit.MATT, 1.0)
+				Counter.housing(k, ix, ly + 28, iw, wh, Counter.places(best, 0))
+			k.nine("modul", 16, by, vw - 32, bh, 0.6 if sm else 0.8)
+			if gone:
+				k.row(Words.t("Gelöscht"), 122, by + bh / 2 - (10 if sm else 11), 21, 16 if sm else 18, 600, Kit.MATT, 0, -0.02)
+			for i in 3:
+				_post(post.call(i))}
+	if loop:
+		out.count = [Rect2(ix, ly + 28, iw, wh), best, 0 if gone else best]
+	out.alive = func(age: float):
+		var way := 0.0
+		var up := 0.0
+		if gone:
+			way = 1.0 if Kit.calm else Kit.ease_css(clampf((age - 0.15) / 0.3, 0, 1), 0.5, 0, 0.2, 1)
+			up = 0.0 if Kit.calm else sin(PI * way)
+		elif out.armed >= 0 and not Kit.calm:
+			up = smoothstep(0, 0.16, age - out.armed)
+		_bridge(post.call(0).lerp(post.call(1), way), up)
+		var n := 0
+		for i in range(stars.size() - 1, -1, -1) if gone and not Kit.calm else []:
+			if stars[i][0]:
+				_drain(at.call(i), q, stars[i], 1 - clampf((age - 0.5 - n * 0.07) / 0.22, 0, 1))
+				n += 1
+	return out
+
+
+## Lötstelle eines gelöschten Levels, a: was noch zu sehen ist
+func _drain(p: Vector2, q: float, stars: Array, a: float) -> void:
+	if a <= 0:
+		return
+	if stars.has(false):
+		_wreath(p, q, stars, 0.17, a)
+	else:
+		k.put("pad", p.x, p.y, q, Color(1, 1, 1, a))
+		_tin(p, 19.5 * q, _full, a)
+
+
+## Stift einer Steckleiste
+func _post(p: Vector2) -> void:
+	k.area(Kit.cham(p.x - 10.5, p.y - 11, 21, 22, 4), Color("060708"))
+	k.line(Kit.shut(Kit.cham(p.x - 10.5, p.y - 11, 21, 22, 4)), Color(1, 1, 1, 0.13), 1)
+	k.area(Kit.cham(p.x - 4.5, p.y - 4.5, 9, 9, 1.5), Color("8f6a20"))
+	k.area(Kit.cham(p.x - 4.5, p.y - 4.5, 7.5, 7.5, 1.5), Color("ffe39a"))
+
+
+## Steckbrücke über zwei Stiften, p: der linke. up: 0 steckt, 1 abgezogen
+func _bridge(p: Vector2, up: float) -> void:
+	var c := p + V(11.5, 0)
+	var z := 1 + 0.1 * up
+	var box := func(w: float, h: float, e: float, d: Vector2) -> Array: return Kit.cham(c.x - w / 2 * z + d.x, c.y - h / 2 * z + d.y, w * z, h * z, e * z)
+	k.area(box.call(45, 29, 6, V(2, 3) * (1 + 2.2 * up)), Color(0, 0, 0, 0.55 - 0.2 * up))
+	var lift := V(0, -3 * up)
+	k.area(box.call(43, 27, 5, lift), Color("3b4043"))
+	k.area(box.call(41, 25, 4.5, lift + V(0.7, 0.8)), Color("1b1e20"))
+	k.line([c + lift + V(-17, -13) * z, c + lift + V(17, -13) * z], Color("c9cfd1", 0.75), 1)
+	k.area(box.call(27, 9, 2.5, lift), Color("08090a"))          # Schlitz mit dem Kontaktblech
+	k.area(box.call(23, 4, 1, lift), Color("d8a63a"))
 
 
 # ---------------------------------------------------------------- Unterteil von Pause und Levelende
